@@ -20,20 +20,23 @@ type Event struct {
 	Title             string            `json:"title"`
 	// Description is raw for compatibility with older Usetix servers that
 	// serialized Action Text as an object instead of the documented string.
-	Description   json.RawMessage `json:"description"`
-	AttendeeNote  *string         `json:"attendee_note"`
-	StartsAt      *string         `json:"starts_at"`
-	DoorsOpenAt   *string         `json:"doors_open_at"`
-	EndsAt        *string         `json:"ends_at"`
-	ShowEndTime   bool            `json:"show_end_time"`
-	SalesStartsAt *string         `json:"sales_starts_at"`
-	SalesEndsAt   *string         `json:"sales_ends_at"`
-	Published     bool            `json:"published"`
-	Listed        bool            `json:"listed"`
-	Capacity      *int            `json:"capacity"`
-	Media         map[string]any  `json:"media,omitempty"`
-	CheckoutFees  map[string]any  `json:"checkout_fees"`
-	Venue         *Venue          `json:"venue"`
+	Description       json.RawMessage `json:"description"`
+	AttendeeNote      *string         `json:"attendee_note"`
+	StartsAt          *string         `json:"starts_at"`
+	DoorsOpenAt       *string         `json:"doors_open_at"`
+	EndsAt            *string         `json:"ends_at"`
+	ShowEndTime       bool            `json:"show_end_time"`
+	SalesStartsAt     *string         `json:"sales_starts_at"`
+	SalesEndsAt       *string         `json:"sales_ends_at"`
+	Published         bool            `json:"published"`
+	Listed            bool            `json:"listed"`
+	ArchivedAt        *string         `json:"archived_at,omitempty"`
+	WaitlistEnabled   *bool           `json:"waitlist_enabled,omitempty"`
+	WaitlistAutomatic *bool           `json:"waitlist_automatic,omitempty"`
+	Capacity          *int            `json:"capacity"`
+	Media             map[string]any  `json:"media,omitempty"`
+	CheckoutFees      map[string]any  `json:"checkout_fees"`
+	Venue             *Venue          `json:"venue"`
 }
 
 type Venue struct {
@@ -78,11 +81,17 @@ type EventsResponse struct {
 	} `json:"stats"`
 }
 
-func (client *Client) ListEvents(ctx context.Context, period string) (EventsResponse, error) {
+func (client *Client) ListEvents(ctx context.Context, period string, archived bool) (EventsResponse, error) {
 	path := "/admin/events.json"
+	values := url.Values{}
 	if period != "" {
-		values := url.Values{"period": []string{period}}
-		path += "?" + values.Encode()
+		values.Set("period", period)
+	}
+	if archived {
+		values.Set("archived", "1")
+	}
+	if encoded := values.Encode(); encoded != "" {
+		path += "?" + encoded
 	}
 	var response EventsResponse
 	err := client.get(ctx, path, &response)
@@ -120,6 +129,18 @@ func (client *Client) PublishEvent(ctx context.Context, slug string) (Event, err
 func (client *Client) UnpublishEvent(ctx context.Context, slug string) (Event, error) {
 	var event Event
 	err := client.delete(ctx, "/admin/events/"+url.PathEscape(slug)+"/publication.json", &event)
+	return event, err
+}
+
+func (client *Client) ArchiveEvent(ctx context.Context, slug string) (Event, error) {
+	var event Event
+	_, err := client.post(ctx, "/admin/events/"+url.PathEscape(slug)+"/archival.json", nil, &event)
+	return event, err
+}
+
+func (client *Client) UnarchiveEvent(ctx context.Context, slug string) (Event, error) {
+	var event Event
+	err := client.delete(ctx, "/admin/events/"+url.PathEscape(slug)+"/archival.json", &event)
 	return event, err
 }
 

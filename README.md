@@ -75,6 +75,8 @@ usetix events update summer-festival --attendee-note "" # Clear the note
 usetix events update summer-festival --listed=false
 usetix events publish summer-festival
 usetix events unpublish summer-festival
+usetix events archive summer-festival --yes
+usetix events unarchive summer-festival
 usetix events delete summer-festival --yes
 usetix events open-answers summer-festival --status uncontacted
 usetix events guest-list form summer-festival
@@ -92,6 +94,7 @@ usetix orders list --period month --event summer-festival
 usetix orders show abcd1234efgh5678
 usetix orders refund abcd1234efgh5678 --amount 5.00 --yes
 usetix orders cancel abcd1234efgh5678 --yes
+usetix orders resend-confirmation abcd1234efgh5678 --yes
 usetix orders archive abcd1234efgh5678 --yes
 usetix orders unarchive abcd1234efgh5678
 
@@ -112,6 +115,8 @@ usetix vouchers products create --name "Pay 50, get 75" --amount 75.00 --purchas
 usetix vouchers products show mN9uR4pKc8xQ
 usetix vouchers products update mN9uR4pKc8xQ --status active
 usetix vouchers products remove-image mN9uR4pKc8xQ --yes
+usetix vouchers on-site-redemption status
+usetix vouchers on-site-redemption enable --yes
 usetix vouchers import vouchers.csv --apply --yes
 
 usetix profile create production --api-url https://app.usetix.io
@@ -144,7 +149,7 @@ timeline but does not mark the customer as contacted.
 empty value clears a field. The email address stays as it is: it signs the
 customer in to the shop and ties their orders together.
 
-Refunds, cancellations, deletions, archiving, analytics-link revocation, voucher balance changes, voucher block-state changes, voucher-delivery retries, voucher-product image removal, applied voucher imports, ticket-upgrade activation and deactivation, ticket-upgrade removal, releasing holds or putting held places on sale, emailing a hold's buy link, booking tickets, archiving, settling or unsettling a sales point, free-page removal, discarding a waiting free page, pages designed by Usetix's AI, and deleting a design version or taking one live always require `--yes`.
+Refunds, cancellations, confirmation resends, deletions, archiving, analytics-link revocation, voucher balance changes, voucher block-state changes, voucher-delivery retries, voucher-product image removal, on-site voucher redemption changes, applied voucher imports, ticket-upgrade activation and deactivation, ticket-upgrade removal, releasing holds or putting held/off-sale places on sale, emailing a hold's buy link, booking tickets, archiving, settling or unsettling a sales point, free-page removal, discarding a waiting free page, pages designed by Usetix's AI, deleting a design version or taking one live, removing waitlist entries, sending waitlist notices, and deleting or redelivering webhooks always require `--yes`.
 Profiles keep environment URLs and credentials separate. `--profile` takes
 precedence over `USETIX_PROFILE` and the default profile.
 
@@ -516,6 +521,7 @@ usetix events holds send-link spring-showcase 41                # shows the reci
 usetix events holds send-link spring-showcase 41 --yes
 usetix events holds release spring-showcase 41 --yes
 usetix events holds release-places spring-showcase --place 5501 --yes
+usetix events holds sell-places spring-showcase --seat 9010,9020 --category 3 --yes
 ```
 
 `--place`, `--table` and `--standing-area` take the IDs `occupancy --state`
@@ -716,3 +722,48 @@ and `show` name the theme a version started as and say when the theme has a
 newer release; `create --theme` again adds that release as another version, and
 the one you have stays as it is. The pages a theme brings along are made as
 drafts and open once its version is live.
+
+### Waitlist
+
+Collect double-opt-in subscribers when an event is sold out or before sales
+start, and notify waiting subscribers when places open (billed from Usetix
+Credit at newsletter rates):
+
+```sh
+usetix events update spring-showcase --waitlist-enabled --waitlist-automatic=false
+usetix events waitlist show spring-showcase
+usetix events waitlist entries spring-showcase --filter waiting --all
+usetix events waitlist remove spring-showcase 418 --yes
+usetix events waitlist notify spring-showcase                     # previews cost; sends nothing
+usetix events waitlist notify spring-showcase --recipients 10 --yes
+```
+
+`notify` without `--yes` previews how many subscribers would be notified, the
+Usetix Credit cost, available credit, and any blocker without sending. With
+`--yes` it previews and sends using the fresh `preview_id` (or accepts
+`--preview-id` with `--recipients` for atomic scripted sends). See the
+[waitlist API reference](https://www.usetix.io/docs/api/waitlist/).
+
+### Webhooks
+
+Manage outbound webhooks, inspect trigger samples, view delivery history, and
+redeliver failed attempts:
+
+```sh
+usetix webhooks list
+usetix webhooks create --name "CRM updates" --url https://example.com/usetix \
+  --action order.paid --action ticket.redeemed
+usetix webhooks show 42
+usetix webhooks update 42 --action order.paid,order.refunded
+usetix webhooks update 42 --pause
+usetix webhooks activate 42
+usetix webhooks events --action order.paid --event spring-showcase --json
+usetix webhooks deliveries 42
+usetix webhooks redeliver 42 901 --yes
+usetix webhooks delete 42 --yes
+```
+
+Account tokens manage account webhooks; personal co-organizer tokens manage
+their own membership's webhooks scoped to assigned events. `show` and `create`
+include `signing_secret` — keep it secret. See the
+[webhooks API reference](https://www.usetix.io/docs/api/webhooks/).

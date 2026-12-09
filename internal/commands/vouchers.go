@@ -38,6 +38,7 @@ default; use --page to continue or --all to fetch every matching voucher.`,
 		newVouchersRetryDelivery(runtime),
 		newVouchersImport(runtime),
 		newVoucherProducts(runtime),
+		newVoucherOnSiteRedemption(runtime),
 	)
 	return command
 }
@@ -67,6 +68,102 @@ func newVouchersRetryDelivery(runtime *appctx.Runtime) *cobra.Command {
 	}
 	command.Flags().BoolVar(&yes, "yes", false, "confirm retrying the delivery")
 	return command
+}
+
+func newVoucherOnSiteRedemption(runtime *appctx.Runtime) *cobra.Command {
+	command := &cobra.Command{
+		Use:   "on-site-redemption",
+		Short: "Check, enable, or disable on-site voucher credit redemption at events",
+		Long: `Check, enable, or disable redeeming gift voucher credit on site at events
+(off by default). On-site redemptions themselves run through the scanner API.`,
+	}
+	command.AddCommand(
+		newVoucherOnSiteRedemptionStatus(runtime),
+		newVoucherOnSiteRedemptionToggle(runtime, true),
+		newVoucherOnSiteRedemptionToggle(runtime, false),
+	)
+	return command
+}
+
+func newVoucherOnSiteRedemptionStatus(runtime *appctx.Runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:     "status",
+		Short:   "Show whether on-site voucher redemption is enabled",
+		Example: "  usetix vouchers on-site-redemption status",
+		Args:    cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			client, _, err := runtime.APIClient()
+			if err != nil {
+				return err
+			}
+			setting, err := client.GetVoucherOnSiteRedemption(command.Context())
+			if err != nil {
+				return NormalizeError(err)
+			}
+			return runtime.Output().OK(setting, renderVoucherOnSiteRedemption(setting),
+				output.WithSummary(voucherOnSiteRedemptionSummary(setting)))
+		},
+	}
+}
+
+func newVoucherOnSiteRedemptionToggle(runtime *appctx.Runtime, enable bool) *cobra.Command {
+	use := "disable"
+	short := "Disable on-site voucher redemption at events"
+	confirm := "disabling on-site voucher redemption requires explicit confirmation"
+	flagHelp := "confirm disabling on-site voucher redemption"
+	if enable {
+		use = "enable"
+		short = "Enable on-site voucher redemption at events"
+		confirm = "enabling on-site voucher redemption requires explicit confirmation"
+		flagHelp = "confirm enabling on-site voucher redemption"
+	}
+	var yes bool
+	command := &cobra.Command{
+		Use:     use,
+		Short:   short,
+		Example: "  usetix vouchers on-site-redemption " + use + " --yes",
+		Args:    cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			if !yes {
+				return output.ErrUsageHint(confirm, "Re-run with --yes")
+			}
+			client, _, err := runtime.APIClient()
+			if err != nil {
+				return err
+			}
+			var setting api.VoucherOnSiteRedemption
+			if enable {
+				setting, err = client.EnableVoucherOnSiteRedemption(command.Context())
+			} else {
+				setting, err = client.DisableVoucherOnSiteRedemption(command.Context())
+			}
+			if err != nil {
+				return NormalizeError(err)
+			}
+			return runtime.Output().OK(setting, renderVoucherOnSiteRedemption(setting),
+				output.WithSummary(voucherOnSiteRedemptionSummary(setting)))
+		},
+	}
+	command.Flags().BoolVar(&yes, "yes", false, flagHelp)
+	return command
+}
+
+func voucherOnSiteRedemptionSummary(setting api.VoucherOnSiteRedemption) string {
+	if setting.Enabled {
+		return "On-site voucher redemption enabled"
+	}
+	return "On-site voucher redemption disabled"
+}
+
+func renderVoucherOnSiteRedemption(setting api.VoucherOnSiteRedemption) output.StyledRenderer {
+	return func(destination io.Writer) error {
+		state := "off"
+		if setting.Enabled {
+			state = "on"
+		}
+		_, err := fmt.Fprintf(destination, "  On-site voucher redemption  %s\n", state)
+		return err
+	}
 }
 
 func newVouchersList(runtime *appctx.Runtime) *cobra.Command {

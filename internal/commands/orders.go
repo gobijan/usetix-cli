@@ -29,7 +29,7 @@ Listing and pagination:
 When another page exists, the list output prints the next cursor. Pass it to
 --page to continue, or use --all for the complete filtered result.
 
-Order identifiers accepted by show, refund, cancel, archive, and unarchive:
+Order identifiers accepted by show, refund, cancel, resend-confirmation, archive, and unarchive:
   Order code  Human-friendly code, for example 8WZN-28GT
   Public ID   Stable API identifier, for example sm1KWiRAShvptqKrYzh6AKKJ
 
@@ -43,6 +43,7 @@ Formatting and letter case in an order code are ignored.`,
 		newOrdersShow(runtime),
 		newOrdersRefund(runtime),
 		newOrdersCancel(runtime),
+		newOrdersResendConfirmation(runtime),
 		newOrdersArchive(runtime),
 		newOrdersUnarchive(runtime),
 	)
@@ -243,6 +244,35 @@ func newOrdersUnarchive(runtime *appctx.Runtime) *cobra.Command {
 			return runtime.Output().OK(order, renderOrderAction("Unarchived", order), output.WithSummary("Order unarchived"))
 		},
 	}
+}
+
+func newOrdersResendConfirmation(runtime *appctx.Runtime) *cobra.Command {
+	var yes bool
+	command := &cobra.Command{
+		Use:   "resend-confirmation IDENTIFIER",
+		Short: "Resend the confirmation email to the buyer or guest-list delivery address",
+		Long: `Queue a confirmation email resend to the order's customer_email or guest-list
+delivery_email. Use the order's shop_url to share it with another address.`,
+		Example: "  usetix orders resend-confirmation 8WZN-28GT --yes",
+		Args:    requireOrderIdentifier("resend-confirmation"),
+		RunE: func(command *cobra.Command, args []string) error {
+			if !yes {
+				return output.ErrUsageHint("resending a confirmation email notifies the buyer and requires confirmation", "Re-run with --yes")
+			}
+			client, _, err := runtime.APIClient()
+			if err != nil {
+				return err
+			}
+			order, err := client.ResendOrderConfirmation(command.Context(), args[0])
+			if err != nil {
+				return NormalizeError(err)
+			}
+			return runtime.Output().OK(order, renderOrderAction("Confirmation resend queued", order),
+				output.WithSummary("Confirmation resend queued"))
+		},
+	}
+	command.Flags().BoolVar(&yes, "yes", false, "confirm resending the confirmation email")
+	return command
 }
 
 func requireOrderIdentifier(action string) cobra.PositionalArgs {

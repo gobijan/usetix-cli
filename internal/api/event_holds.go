@@ -209,6 +209,16 @@ func (client *Client) ReleasePlaces(ctx context.Context, slug string, selection 
 	return err
 }
 
+// SellPlaces assigns off_sale seats to a sales category immediately, including on live events.
+func (client *Client) SellPlaces(ctx context.Context, slug string, seatmapSeatIDs []int64, seatCategoryID int64) error {
+	body := map[string]any{
+		"seatmap_seat_ids": seatmapSeatIDs,
+		"seat_category_id": seatCategoryID,
+	}
+	_, err := client.post(ctx, eventPath(slug)+"/place_sale.json", body, nil)
+	return err
+}
+
 func eventPath(slug string) string {
 	return "/admin/events/" + url.PathEscape(slug)
 }

@@ -17,20 +17,22 @@ import (
 
 // eventFlags mirrors the writable attributes of the events API.
 type eventFlags struct {
-	title         string
-	description   string
-	attendeeNote  string
-	slug          string
-	venueID       int64
-	startsAt      string
-	doorsOpenAt   string
-	endsAt        string
-	showEndTime   bool
-	salesStartsAt string
-	salesEndsAt   string
-	listed        bool
-	minimumAge    int
-	capacity      int
+	title             string
+	description       string
+	attendeeNote      string
+	slug              string
+	venueID           int64
+	startsAt          string
+	doorsOpenAt       string
+	endsAt            string
+	showEndTime       bool
+	salesStartsAt     string
+	salesEndsAt       string
+	listed            bool
+	waitlistEnabled   bool
+	waitlistAutomatic bool
+	minimumAge        int
+	capacity          int
 }
 
 func NewEvents(runtime *appctx.Runtime) *cobra.Command {
@@ -51,10 +53,13 @@ func NewEvents(runtime *appctx.Runtime) *cobra.Command {
 		newEventsUpgrades(runtime),
 		newEventsOccupancy(runtime),
 		newEventsHolds(runtime),
+		newEventsWaitlist(runtime),
 		newEventsBook(runtime),
 		newEventsCreate(runtime),
 		newEventsUpdate(runtime),
 		newEventsDelete(runtime),
+		newEventsArchive(runtime),
+		newEventsUnarchive(runtime),
 		newEventsPublish(runtime),
 		newEventsUnpublish(runtime),
 	)
@@ -63,16 +68,19 @@ func NewEvents(runtime *appctx.Runtime) *cobra.Command {
 
 func newEventsList(runtime *appctx.Runtime) *cobra.Command {
 	var period string
+	var archived bool
 	command := &cobra.Command{
 		Use:   "list",
 		Short: "List upcoming and past events",
 		Long: `List all upcoming events plus past events in the selected reporting period.
 
 The default reporting period is the current month. Use --period all to include
-all past events. The API returns upcoming and past events as two complete lists,
-so this command does not use cursor pagination.`,
+all past events, or --archived to list archived events. The API returns
+upcoming and past events as two complete lists, so this command does not use
+cursor pagination.`,
 		Example: `  usetix events list
   usetix events list --period all
+  usetix events list --archived
   usetix events list --period year --json`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
@@ -80,7 +88,7 @@ so this command does not use cursor pagination.`,
 			if err != nil {
 				return err
 			}
-			response, err := client.ListEvents(command.Context(), period)
+			response, err := client.ListEvents(command.Context(), period, archived)
 			if err != nil {
 				return NormalizeError(err)
 			}
@@ -98,6 +106,7 @@ so this command does not use cursor pagination.`,
 		},
 	}
 	command.Flags().StringVar(&period, "period", "", "past-event period: today, week, month, year, or all")
+	command.Flags().BoolVar(&archived, "archived", false, "list archived events")
 	return command
 }
 
@@ -244,6 +253,55 @@ func newEventsUnpublish(runtime *appctx.Runtime) *cobra.Command {
 	}
 }
 
+func newEventsArchive(runtime *appctx.Runtime) *cobra.Command {
+	var yes bool
+	command := &cobra.Command{
+		Use:   "archive SLUG",
+		Short: "Archive an event, taking it offline and hiding it from default lists",
+		Long: `Take an event offline and hide it from default lists without cancelling orders,
+invalidating tickets, or altering revenue. New purchases and cart reservations
+are blocked, active ads are paused, and scheduled social posts are cancelled.`,
+		Example: "  usetix events archive spring-showcase --yes",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			if !yes {
+				return output.ErrUsageHint("archiving an event takes it offline and requires confirmation", "Re-run with --yes")
+			}
+			client, _, err := runtime.APIClient()
+			if err != nil {
+				return err
+			}
+			event, err := client.ArchiveEvent(command.Context(), args[0])
+			if err != nil {
+				return NormalizeError(err)
+			}
+			return runtime.Output().OK(event, renderEventAction("Archived", event), output.WithSummary("Event archived"))
+		},
+	}
+	command.Flags().BoolVar(&yes, "yes", false, "confirm archiving the event")
+	return command
+}
+
+func newEventsUnarchive(runtime *appctx.Runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:     "unarchive SLUG",
+		Short:   "Restore an archived event as an unpublished draft",
+		Example: "  usetix events unarchive spring-showcase",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			client, _, err := runtime.APIClient()
+			if err != nil {
+				return err
+			}
+			event, err := client.UnarchiveEvent(command.Context(), args[0])
+			if err != nil {
+				return NormalizeError(err)
+			}
+			return runtime.Output().OK(event, renderEventAction("Unarchived", event), output.WithSummary("Event unarchived"))
+		},
+	}
+}
+
 func addEventFlags(command *cobra.Command, flags *eventFlags) {
 	set := command.Flags()
 	set.StringVar(&flags.title, "title", "", "event title")
@@ -258,6 +316,8 @@ func addEventFlags(command *cobra.Command, flags *eventFlags) {
 	set.StringVar(&flags.salesStartsAt, "sales-starts-at", "", "sales start time (ISO 8601)")
 	set.StringVar(&flags.salesEndsAt, "sales-ends-at", "", "sales end time (ISO 8601)")
 	set.BoolVar(&flags.listed, "listed", true, "list the event in the public shop")
+	set.BoolVar(&flags.waitlistEnabled, "waitlist-enabled", false, "show waitlist signup on the event page when sold out or before sales start")
+	set.BoolVar(&flags.waitlistAutomatic, "waitlist-automatic", true, "automatically notify waitlist subscribers when places open")
 	set.IntVar(&flags.minimumAge, "minimum-age", 0, "minimum attendee age")
 	set.IntVar(&flags.capacity, "capacity", 0, "overall event capacity")
 }
@@ -302,6 +362,12 @@ func eventAttributes(command *cobra.Command, flags *eventFlags) map[string]any {
 	}
 	if set.Changed("listed") {
 		attributes["listed"] = flags.listed
+	}
+	if set.Changed("waitlist-enabled") {
+		attributes["waitlist_enabled"] = flags.waitlistEnabled
+	}
+	if set.Changed("waitlist-automatic") {
+		attributes["waitlist_automatic"] = flags.waitlistAutomatic
 	}
 	if set.Changed("minimum-age") {
 		attributes["minimum_age"] = flags.minimumAge
@@ -443,6 +509,9 @@ func renderSimpleAction(message string) output.StyledRenderer {
 }
 
 func eventStatus(event api.Event) string {
+	if event.ArchivedAt != nil && *event.ArchivedAt != "" {
+		return "archived"
+	}
 	if !event.Published {
 		return "draft"
 	}

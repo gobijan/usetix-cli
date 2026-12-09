@@ -126,6 +126,7 @@ allotments for sales points are the venue's.`,
 		newEventHoldSendLink(runtime),
 		newEventHoldRelease(runtime),
 		newEventPlaceRelease(runtime),
+		newEventPlaceSale(runtime),
 	)
 	return command
 }
@@ -484,6 +485,63 @@ Holds left with nothing are released.`,
 	}
 	addPlaceSelectionFlags(command, selection, false)
 	command.Flags().BoolVar(&yes, "yes", false, "confirm putting the places on sale")
+	return command
+}
+
+func newEventPlaceSale(runtime *appctx.Runtime) *cobra.Command {
+	var seatIDs []int64
+	var categoryID int64
+	var yes bool
+	command := &cobra.Command{
+		Use:   "sell-places SLUG",
+		Short: "Put off-sale seat-map seats into a sales category immediately",
+		Long: `Assign off_sale seats from the seat map to a sales category immediately,
+including on live events. Existing on-sale places, orders, and holds are
+unaffected. Wheelchair/companion pairs and table seats go on sale together.
+
+Take seat IDs from occupancy off_sale[].seat_id and category IDs from
+occupancy categories[].id.`,
+		Example: "  usetix events holds sell-places spring-showcase --seat 9010,9020 --category 3 --yes",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			if len(seatIDs) == 0 {
+				return output.ErrUsageHint("no off-sale seats selected", "Pass --seat with IDs from occupancy off_sale[].seat_id")
+			}
+			for _, id := range seatIDs {
+				if id < 1 {
+					return output.ErrUsage("--seat IDs must be positive integers")
+				}
+			}
+			if categoryID < 1 {
+				return output.ErrUsage("--category must be a positive seat category ID from occupancy categories[].id")
+			}
+			if !yes {
+				return output.ErrUsageHint("putting off-sale seats on sale requires explicit confirmation",
+					"The selected seats will go on sale in the shop immediately. Re-run with --yes")
+			}
+			client, _, err := runtime.APIClient()
+			if err != nil {
+				return err
+			}
+			if err := client.SellPlaces(command.Context(), args[0], seatIDs, categoryID); err != nil {
+				return NormalizeError(err)
+			}
+			result := map[string]any{
+				"slug":             args[0],
+				"seatmap_seat_ids": seatIDs,
+				"seat_category_id": categoryID,
+				"on_sale":          true,
+			}
+			return runtime.Output().OK(result,
+				renderSimpleAction(fmt.Sprintf("Put %s of %s on sale in category %d", summaryCount(len(seatIDs), "seat", "seats"), args[0], categoryID)),
+				output.WithSummary("Seats put on sale"))
+		},
+	}
+	command.Flags().Int64SliceVar(&seatIDs, "seat", nil, "seatmap seat ID from occupancy off_sale[].seat_id (repeat or separate with commas)")
+	command.Flags().Int64Var(&categoryID, "category", 0, "target seat category ID from occupancy categories[].id")
+	command.Flags().BoolVar(&yes, "yes", false, "confirm putting the seats on sale")
+	_ = command.MarkFlagRequired("seat")
+	_ = command.MarkFlagRequired("category")
 	return command
 }
 

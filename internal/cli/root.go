@@ -99,6 +99,7 @@ func NewRoot(version string, dependencies Dependencies) (*cobra.Command, *appctx
 		commands.NewOrders(runtime),
 		commands.NewAnalytics(runtime),
 		commands.NewVouchers(runtime),
+		commands.NewWebhooks(runtime),
 		commands.NewAPI(runtime),
 		commands.NewVersion(runtime),
 	)

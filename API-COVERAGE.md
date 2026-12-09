@@ -19,12 +19,15 @@ Typed coverage will grow where it materially improves daily use.
 |---|---|---|---|
 | Authentication | `auth login`, `auth status`, `auth logout` | n/a | Local token validation and storage are typed; server token creation/revocation remains in Settings |
 | Shared tasks | `tasks list/show/people/create/update/move/comments/comment/archive/restore/delete` | `api ... /admin/tasks...`, `/admin/task_assignees`, `/admin/task_uploads...` | Typed for board filters, assignments, due dates, rich text, comments, ordering, versions and archives; private upload metadata/downloads are direct, storage PUT is an external HTTP step |
-| Events | `events list/show/open-answers/create/update/delete/publish/unpublish` | `api ... /admin/events...` | Typed for event lifecycle, post-purchase attendee notes, and missing-answer follow-up; fee policy and image attachments are direct |
+| Events | `events list/show/open-answers/create/update/archive/unarchive/delete/publish/unpublish` | `api ... /admin/events...` | Typed for event lifecycle (including archival, `--archived`, waitlist flags), post-purchase attendee notes, and missing-answer follow-up; event page blocks, event look, fee policy, and image attachments are direct |
 | Admission and arrivals | `events arrivals SLUG` | `api GET /admin/events/:slug/arrivals` | Typed totals, redemption rate, peak and chronological intervals; read-only, including assigned events for co-organizers |
 | Venues | — | `api ... /admin/venues...` | Direct |
 | Performers | — | `api ... /admin/performers...` | Direct |
 | Tickets | — | `api ... /admin/events/:slug/...tickets...` | Direct |
 | Ticket upgrades | `events upgrades list/offer/update/pause/resume/remove`, `ticket-upgrades status/activate/deactivate` | `api ... /admin/events/:slug/ticket_upgrades...`, `/admin/account_settings/ticket_upgrade_activation` | Typed; see [Ticket upgrades](#ticket-upgrades) |
+| Lounge reservations | `events lounges list/bookings/configure/accept/reject/cancel` | `api ... /admin/events/:slug/lounges...`, `/lounge_bookings...`, `/admin/venues/:id/lounges...` | Typed for event lounge configuration and booking reviews; venue catalog CRUD and per-event price overrides are direct; see [Lounge reservations](#lounge-reservations) |
+| Website and CMS | — | `api ... /admin/website/pages...`, `/posts...`, `/menu...`, `/redirects...`, `/requests...` | Direct: pages, blocks, revisions, blog posts, navigation menu, redirects, and AI website requests |
+| Shop and event looks | — | `api ... /admin/account_settings/look...`, `/admin/events/:slug/look...` | Direct: shop/event look settings, AI look design requests, saved designs, and sections |
 | Free pages | `free-pages show/set/check/publish/discard/remove/design`, `free-pages blocks list/hide/unhide/reword/move` | `api ... /admin/events/:slug/page/free_page...`, `/admin/website/free_pages/:key...` (`home`, `events` or a page's address) | Typed; see [Free pages and design versions](#free-pages-and-design-versions). Files (pictures, videos, fonts) and the check's pictures are direct |
 | Design versions | `design-versions list/show/create/rename/delete/publish`, `free-pages ... --version ID` | `api ... /admin/website/versions...` | Typed, with a version's own home and events designs and the theme it started as (`create --theme KEY`); a version's look is direct |
 | Themes | `themes list/show` | `api GET /admin/website/themes...` | Typed; a theme is set up with `design-versions create --theme KEY` |
@@ -32,18 +35,25 @@ Typed coverage will grow where it materially improves daily use.
 | Custom checkout fields | — | `api ... /admin/events/:slug/custom_fields...` | Direct |
 | Promo codes | `promo-codes list/show/create/update/deactivate/reactivate` | `api ... /admin/promo_codes...` | Typed codes, zero discounts, share links, limits and promoter assignments; deletion remains direct |
 | Promoter reports | `promoters list` | `api GET /admin/promoters` | Typed per-promoter/code sales and refund-adjusted revenue, with event and purchase-period filters; organizer only |
-| Gift vouchers | `vouchers list/report/show/issue/adjust/block/unblock/retry-delivery/import`, `vouchers products list/show/create/update/archive/remove-image` | `api ... /admin/vouchers...`, `/admin/voucher_deliveries/:id/retry`, `/admin/voucher_lookup`, `/admin/voucher_products...`, `/admin/voucher_imports...` | Typed for cursor pagination, bonus-priced products, common balance operations, delivery inspection/retry, product lifecycle/artwork removal, body-safe exact-code lookup, reporting, and atomic CSV imports; direct for CSV export and catalog reordering |
+| Promoter programs | — | `api ... /admin/promoter_programs...` | Direct: manage promoter programs |
+| Promoter guest lists | — | `api ... /admin/events/:slug/promoter_guests...` | Direct: list, remove, and check in promoter guest-list entries |
+| Crew news | — | `api POST /admin/promoter_announcements` | Direct: broadcast announcements to active promoters (Promoter +) |
+| Event infos | — | `api ... /admin/events/:slug/communications...` | Direct: event attendee communications and delivery history |
+| Gift vouchers | `vouchers list/report/show/issue/adjust/block/unblock/retry-delivery/import`, `vouchers products list/show/create/update/archive/remove-image`, `vouchers on-site-redemption status/enable/disable` | `api ... /admin/vouchers...`, `/admin/voucher_deliveries/:id/retry`, `/admin/voucher_lookup`, `/admin/voucher_products...`, `/admin/voucher_imports...`, `/admin/voucher_on_site_redemption` | Typed for cursor pagination, bonus-priced products, common balance operations, delivery inspection/retry, on-site redemption toggle, product lifecycle/artwork removal, body-safe exact-code lookup, reporting, and atomic CSV imports; direct for CSV export and catalog reordering |
 | Guest list and seat moves | — | `api ... /admin/events/:slug/guest_...` | Direct |
-| Seat map and holds | `events occupancy`, `events holds list/show/create/update/add-places/remove-places/send-link/release/release-places` | `api ... /admin/events/:slug/occupancy`, `/holds...`, `/place_release` | Typed; see [Seat map and holds](#seat-map-and-holds) |
+| Waitlist | `events waitlist show/entries/remove/notify` | `api ... /admin/events/:slug/waitlist...` | Typed for status, subscriber counts, paginated entries, entry removal, and confirmed notice preview/sending (enable via `events update --waitlist-enabled`); CSV export is direct; see [Waitlist](#waitlist) |
+| Seat map and holds | `events occupancy`, `events holds list/show/create/update/add-places/remove-places/send-link/release/release-places/sell-places` | `api ... /admin/events/:slug/occupancy`, `/holds...`, `/place_release`, `/place_sale` | Typed; see [Seat map and holds](#seat-map-and-holds) |
 | Guest-list signup links and review | `events guest-list forms/create/form/configure/rotate/requests/approve/reject` | `api ... /admin/events/:slug/guest_list_forms`, `/guest_list_forms/:public_id/rotation`, `/guest_requests...` | Multiple active-by-default links, exact link selection, confirmed URL rotation, manual/automatic approval, asked details (company, phone and companions' names as hidden/optional/required, order-level checkout questions), numeric request pagination, confirmed review including companions added after approval; existing parties and seat moves remain direct |
-| Orders | `orders list/show/refund/cancel/archive/unarchive` | `api ... /admin/orders...` | Fully typed, including customer order links (`shop_url`), mixed product lines, ticket admissions, where box-office orders were paid (`outside_payment`, `sales_point`), refunds, booking cancellation, and archival |
+| Orders | `orders list/show/refund/cancel/resend-confirmation/archive/unarchive` | `api ... /admin/orders...`, `/admin/order_items/:id/extras`, `/admin/extra_redemptions/:id/reversal` | Typed for order listing, details, customer order links (`shop_url`), mixed product lines, ticket admissions, box-office payment details (`outside_payment`, `sales_point`), refunds, booking cancellation, confirmation resend, and archival; order-item extras and redemption reversals are direct |
 | Booking tickets (box office) | `events book` | `api POST /admin/events/:slug/bookings` | Typed for free guest-list bookings and bookings paid outside Usetix, by ticket quantities or by places, tables and standing areas; see [Booking tickets](#booking-tickets) |
 | Customers | `customers list/show/update`, `customers contacts list/show/log/update/delete` | `api ... /admin/customers...` | Typed for the cursor-paginated directory with event, search, period and marketing filters, details with orders, correcting salutation/title/name/company/phone, and interaction timelines; CSV/XLSX export remains direct |
 | Customer creation, tags and imports | — | `api ... /admin/customers...`, `api ... /admin/customer_imports...` | Direct: create, tag and delete customers; import a list (`-F file=@list.csv` or contacts as JSON), correct its preview, confirm with `preview_id`, undo |
 | Sender domain for campaigns | — | `api ... /admin/marketing/sender_domain...` | Direct: add the domain, read its DNS records, check, change the address, remove |
 | Analytics and Live View | `analytics shares/share/revoke` for expiring report links | `api GET /admin/analytics...` | Report sharing is typed; full historical and Live View data remain direct |
 | Analytics settings | — | `api ... /admin/account_settings/analytics` | Direct; controls collection and consent-gated external tracking identifiers |
-| Advertising (limited beta) | — | `api GET /admin/advertising` | Direct for enabled accounts; Meta connection summary and cursor-paginated campaigns |
+| Advertising | — | `api ... /admin/advertising...`, `/admin/events/:slug/promotions...`, `/admin/events/:slug/social_posts/:id/facebook_post` | Direct: Meta ad account summary, campaign CRUD, budgets, pause/resume, approval, sync, recommendations, and Facebook posts |
+| Webhooks | `webhooks list/show/create/update/activate/delete/events/deliveries/redeliver` | `api ... /admin/webhooks...`, `/admin/webhook_events` | Typed for CRUD, pausing, reactivation, trigger samples, delivery history, and confirmed redelivery; raw signed delivery byte lookup (`X-Webhook-Signature`) is direct; see [Webhooks](#webhooks) |
+| Partner requests | — | `api ... /admin/partners...` | Direct: create/withdraw partner requests and respond to proposals |
 | CSV/XLSX/PDF exports | `sales-points export` | `api GET ...csv --output FILE` | Direct via `--output` (orders, customers, attendees, analytics); a `GET` of an export authenticates with the API token, and an HTML page answers a token with `401` |
 | Shop settings | — | `api ... /admin/account_settings/shop` | Direct; exposes `shop_url` for the public feed host |
 | Checkout settings | — | `api ... /admin/account_settings/checkout` | Direct; buyer fields, ticket price display, and account fee defaults |
@@ -59,7 +69,7 @@ Typed coverage will grow where it materially improves daily use.
 ## Dashboard-only operations
 
 These exist in the product but have no JSON endpoints yet, so neither typed
-nor direct access can reach them: outbound webhook management, API token
+nor direct access can reach them: API token
 lifecycle, seat-map
 editing, scanner device pairing, walk-in sales, and billing/connect settings.
 If one of these becomes a real CLI need, the JSON endpoint belongs in the
@@ -110,11 +120,13 @@ See https://www.usetix.io/docs/api/ticket-upgrades/.
 Typed commands: `events occupancy` for the seat map's counts, open holds,
 standing areas and, with `--state`, the places in one state, and
 `events holds list`, `show`, `create`, `update`, `add-places`,
-`remove-places`, `send-link`, `release` and `release-places`.
+`remove-places`, `send-link`, `release`, `release-places` and `sell-places`.
 `holds list` lists the open holds, or by `--status` (`fulfilled`, `released`,
 `expired`, `all`). `send-link` without `--yes` reads the hold and names the
 recipient; `--yes` emails the buy link. `release`, `remove-places` and
-`release-places` put places back on sale and require `--yes`. The CLI reads
+`release-places` put places back on sale and require `--yes`; `sell-places`
+assigns `off_sale` seats to a sales category immediately and requires `--yes`.
+The CLI reads
 the occupancy afresh each time and sends no `If-None-Match` or
 `Idempotency-Key` header. See https://www.usetix.io/docs/api/holds/.
 
@@ -175,3 +187,29 @@ Personal co-organizer tokens work on their assigned events' free pages, but
 can't ask for a design, and reach neither the website's free pages nor design
 versions.
 See https://www.usetix.io/docs/api/free-pages/.
+
+## Waitlist
+
+Typed commands: `events waitlist show`, `entries`, `remove` and `notify`.
+Enable or switch automatic notifications on the event itself with
+`events update SLUG --waitlist-enabled --waitlist-automatic=false`.
+`entries` supports `--filter` (`waiting`, `unconfirmed`, `notified`), `--page`
+and `--all`; CSV export uses `usetix api GET /admin/events/SLUG/waitlist/entries.csv --output FILE`.
+`remove` requires `--yes` and preserves the customer and newsletter consent.
+`notify` without `--yes` previews recipient count, Usetix Credit cost, available
+credit and any blocker without sending; `--yes` previews and sends using the
+returned `preview_id` (or accepts `--preview-id` with `--recipients` for atomic
+scripted sends). Personal co-organizer tokens and accounts without email
+marketing receive `403`. See https://www.usetix.io/docs/api/waitlist/.
+
+## Webhooks
+
+Typed commands: `webhooks list`, `show`, `create`, `update`, `activate`,
+`delete`, `events`, `deliveries` and `redeliver`.
+`show` and `create` include the webhook's `signing_secret`. `update --pause`
+clears `subscribed_actions` to pause deliveries without deleting the webhook.
+`delete` and `redeliver` require `--yes`. Account tokens manage account
+webhooks; personal co-organizer tokens manage their own membership's webhooks
+automatically scoped to assigned events. Reading exact raw signed delivery bytes
+with `X-Webhook-Signature` uses `usetix api`. See
+https://www.usetix.io/docs/api/webhooks/.

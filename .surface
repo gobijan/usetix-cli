@@ -27,6 +27,7 @@ CMD usetix design-versions publish
 CMD usetix design-versions rename
 CMD usetix design-versions show
 CMD usetix events
+CMD usetix events archive
 CMD usetix events arrivals
 CMD usetix events book
 CMD usetix events create
@@ -48,6 +49,7 @@ CMD usetix events holds list
 CMD usetix events holds release
 CMD usetix events holds release-places
 CMD usetix events holds remove-places
+CMD usetix events holds sell-places
 CMD usetix events holds send-link
 CMD usetix events holds show
 CMD usetix events holds update
@@ -64,6 +66,7 @@ CMD usetix events occupancy
 CMD usetix events open-answers
 CMD usetix events publish
 CMD usetix events show
+CMD usetix events unarchive
 CMD usetix events unpublish
 CMD usetix events update
 CMD usetix events upgrades
@@ -73,6 +76,11 @@ CMD usetix events upgrades pause
 CMD usetix events upgrades remove
 CMD usetix events upgrades resume
 CMD usetix events upgrades update
+CMD usetix events waitlist
+CMD usetix events waitlist entries
+CMD usetix events waitlist notify
+CMD usetix events waitlist remove
+CMD usetix events waitlist show
 CMD usetix free-pages
 CMD usetix free-pages blocks
 CMD usetix free-pages blocks hide
@@ -92,6 +100,7 @@ CMD usetix orders archive
 CMD usetix orders cancel
 CMD usetix orders list
 CMD usetix orders refund
+CMD usetix orders resend-confirmation
 CMD usetix orders show
 CMD usetix orders unarchive
 CMD usetix profile
@@ -154,6 +163,10 @@ CMD usetix vouchers block
 CMD usetix vouchers import
 CMD usetix vouchers issue
 CMD usetix vouchers list
+CMD usetix vouchers on-site-redemption
+CMD usetix vouchers on-site-redemption disable
+CMD usetix vouchers on-site-redemption enable
+CMD usetix vouchers on-site-redemption status
 CMD usetix vouchers products
 CMD usetix vouchers products archive
 CMD usetix vouchers products create
@@ -165,6 +178,16 @@ CMD usetix vouchers report
 CMD usetix vouchers retry-delivery
 CMD usetix vouchers show
 CMD usetix vouchers unblock
+CMD usetix webhooks
+CMD usetix webhooks activate
+CMD usetix webhooks create
+CMD usetix webhooks delete
+CMD usetix webhooks deliveries
+CMD usetix webhooks events
+CMD usetix webhooks list
+CMD usetix webhooks redeliver
+CMD usetix webhooks show
+CMD usetix webhooks update
 FLAG usetix --agent type=bool
 FLAG usetix --api-url type=string
 FLAG usetix --count type=bool
@@ -440,6 +463,15 @@ FLAG usetix events --json type=bool
 FLAG usetix events --profile type=string
 FLAG usetix events --quiet type=bool
 FLAG usetix events --styled type=bool
+FLAG usetix events archive --agent type=bool
+FLAG usetix events archive --api-url type=string
+FLAG usetix events archive --count type=bool
+FLAG usetix events archive --ids-only type=bool
+FLAG usetix events archive --json type=bool
+FLAG usetix events archive --profile type=string
+FLAG usetix events archive --quiet type=bool
+FLAG usetix events archive --styled type=bool
+FLAG usetix events archive --yes type=bool
 FLAG usetix events arrivals --agent type=bool
 FLAG usetix events arrivals --api-url type=string
 FLAG usetix events arrivals --count type=bool
@@ -491,6 +523,8 @@ FLAG usetix events create --starts-at type=string
 FLAG usetix events create --styled type=bool
 FLAG usetix events create --title type=string
 FLAG usetix events create --venue-id type=int64
+FLAG usetix events create --waitlist-automatic type=bool
+FLAG usetix events create --waitlist-enabled type=bool
 FLAG usetix events delete --agent type=bool
 FLAG usetix events delete --api-url type=string
 FLAG usetix events delete --count type=bool
@@ -690,6 +724,17 @@ FLAG usetix events holds remove-places --standing-area type=int64Slice
 FLAG usetix events holds remove-places --styled type=bool
 FLAG usetix events holds remove-places --table type=int64Slice
 FLAG usetix events holds remove-places --yes type=bool
+FLAG usetix events holds sell-places --agent type=bool
+FLAG usetix events holds sell-places --api-url type=string
+FLAG usetix events holds sell-places --category type=int64
+FLAG usetix events holds sell-places --count type=bool
+FLAG usetix events holds sell-places --ids-only type=bool
+FLAG usetix events holds sell-places --json type=bool
+FLAG usetix events holds sell-places --profile type=string
+FLAG usetix events holds sell-places --quiet type=bool
+FLAG usetix events holds sell-places --seat type=int64Slice
+FLAG usetix events holds sell-places --styled type=bool
+FLAG usetix events holds sell-places --yes type=bool
 FLAG usetix events holds send-link --agent type=bool
 FLAG usetix events holds send-link --api-url type=string
 FLAG usetix events holds send-link --count type=bool
@@ -729,6 +774,7 @@ FLAG usetix events invite-co-organizer --quiet type=bool
 FLAG usetix events invite-co-organizer --styled type=bool
 FLAG usetix events list --agent type=bool
 FLAG usetix events list --api-url type=string
+FLAG usetix events list --archived type=bool
 FLAG usetix events list --count type=bool
 FLAG usetix events list --ids-only type=bool
 FLAG usetix events list --json type=bool
@@ -834,6 +880,14 @@ FLAG usetix events show --json type=bool
 FLAG usetix events show --profile type=string
 FLAG usetix events show --quiet type=bool
 FLAG usetix events show --styled type=bool
+FLAG usetix events unarchive --agent type=bool
+FLAG usetix events unarchive --api-url type=string
+FLAG usetix events unarchive --count type=bool
+FLAG usetix events unarchive --ids-only type=bool
+FLAG usetix events unarchive --json type=bool
+FLAG usetix events unarchive --profile type=string
+FLAG usetix events unarchive --quiet type=bool
+FLAG usetix events unarchive --styled type=bool
 FLAG usetix events unpublish --agent type=bool
 FLAG usetix events unpublish --api-url type=string
 FLAG usetix events unpublish --count type=bool
@@ -864,6 +918,8 @@ FLAG usetix events update --starts-at type=string
 FLAG usetix events update --styled type=bool
 FLAG usetix events update --title type=string
 FLAG usetix events update --venue-id type=int64
+FLAG usetix events update --waitlist-automatic type=bool
+FLAG usetix events update --waitlist-enabled type=bool
 FLAG usetix events upgrades --agent type=bool
 FLAG usetix events upgrades --api-url type=string
 FLAG usetix events upgrades --count type=bool
@@ -927,6 +983,53 @@ FLAG usetix events upgrades update --layout type=string
 FLAG usetix events upgrades update --profile type=string
 FLAG usetix events upgrades update --quiet type=bool
 FLAG usetix events upgrades update --styled type=bool
+FLAG usetix events waitlist --agent type=bool
+FLAG usetix events waitlist --api-url type=string
+FLAG usetix events waitlist --count type=bool
+FLAG usetix events waitlist --ids-only type=bool
+FLAG usetix events waitlist --json type=bool
+FLAG usetix events waitlist --profile type=string
+FLAG usetix events waitlist --quiet type=bool
+FLAG usetix events waitlist --styled type=bool
+FLAG usetix events waitlist entries --agent type=bool
+FLAG usetix events waitlist entries --all type=bool
+FLAG usetix events waitlist entries --api-url type=string
+FLAG usetix events waitlist entries --count type=bool
+FLAG usetix events waitlist entries --filter type=string
+FLAG usetix events waitlist entries --ids-only type=bool
+FLAG usetix events waitlist entries --json type=bool
+FLAG usetix events waitlist entries --page type=string
+FLAG usetix events waitlist entries --profile type=string
+FLAG usetix events waitlist entries --quiet type=bool
+FLAG usetix events waitlist entries --styled type=bool
+FLAG usetix events waitlist notify --agent type=bool
+FLAG usetix events waitlist notify --api-url type=string
+FLAG usetix events waitlist notify --count type=bool
+FLAG usetix events waitlist notify --ids-only type=bool
+FLAG usetix events waitlist notify --json type=bool
+FLAG usetix events waitlist notify --preview-id type=string
+FLAG usetix events waitlist notify --profile type=string
+FLAG usetix events waitlist notify --quiet type=bool
+FLAG usetix events waitlist notify --recipients type=int
+FLAG usetix events waitlist notify --styled type=bool
+FLAG usetix events waitlist notify --yes type=bool
+FLAG usetix events waitlist remove --agent type=bool
+FLAG usetix events waitlist remove --api-url type=string
+FLAG usetix events waitlist remove --count type=bool
+FLAG usetix events waitlist remove --ids-only type=bool
+FLAG usetix events waitlist remove --json type=bool
+FLAG usetix events waitlist remove --profile type=string
+FLAG usetix events waitlist remove --quiet type=bool
+FLAG usetix events waitlist remove --styled type=bool
+FLAG usetix events waitlist remove --yes type=bool
+FLAG usetix events waitlist show --agent type=bool
+FLAG usetix events waitlist show --api-url type=string
+FLAG usetix events waitlist show --count type=bool
+FLAG usetix events waitlist show --ids-only type=bool
+FLAG usetix events waitlist show --json type=bool
+FLAG usetix events waitlist show --profile type=string
+FLAG usetix events waitlist show --quiet type=bool
+FLAG usetix events waitlist show --styled type=bool
 FLAG usetix free-pages --agent type=bool
 FLAG usetix free-pages --api-url type=string
 FLAG usetix free-pages --count type=bool
@@ -1121,6 +1224,15 @@ FLAG usetix orders refund --profile type=string
 FLAG usetix orders refund --quiet type=bool
 FLAG usetix orders refund --styled type=bool
 FLAG usetix orders refund --yes type=bool
+FLAG usetix orders resend-confirmation --agent type=bool
+FLAG usetix orders resend-confirmation --api-url type=string
+FLAG usetix orders resend-confirmation --count type=bool
+FLAG usetix orders resend-confirmation --ids-only type=bool
+FLAG usetix orders resend-confirmation --json type=bool
+FLAG usetix orders resend-confirmation --profile type=string
+FLAG usetix orders resend-confirmation --quiet type=bool
+FLAG usetix orders resend-confirmation --styled type=bool
+FLAG usetix orders resend-confirmation --yes type=bool
 FLAG usetix orders show --agent type=bool
 FLAG usetix orders show --api-url type=string
 FLAG usetix orders show --count type=bool
@@ -1712,6 +1824,40 @@ FLAG usetix vouchers list --query type=string
 FLAG usetix vouchers list --quiet type=bool
 FLAG usetix vouchers list --status type=string
 FLAG usetix vouchers list --styled type=bool
+FLAG usetix vouchers on-site-redemption --agent type=bool
+FLAG usetix vouchers on-site-redemption --api-url type=string
+FLAG usetix vouchers on-site-redemption --count type=bool
+FLAG usetix vouchers on-site-redemption --ids-only type=bool
+FLAG usetix vouchers on-site-redemption --json type=bool
+FLAG usetix vouchers on-site-redemption --profile type=string
+FLAG usetix vouchers on-site-redemption --quiet type=bool
+FLAG usetix vouchers on-site-redemption --styled type=bool
+FLAG usetix vouchers on-site-redemption disable --agent type=bool
+FLAG usetix vouchers on-site-redemption disable --api-url type=string
+FLAG usetix vouchers on-site-redemption disable --count type=bool
+FLAG usetix vouchers on-site-redemption disable --ids-only type=bool
+FLAG usetix vouchers on-site-redemption disable --json type=bool
+FLAG usetix vouchers on-site-redemption disable --profile type=string
+FLAG usetix vouchers on-site-redemption disable --quiet type=bool
+FLAG usetix vouchers on-site-redemption disable --styled type=bool
+FLAG usetix vouchers on-site-redemption disable --yes type=bool
+FLAG usetix vouchers on-site-redemption enable --agent type=bool
+FLAG usetix vouchers on-site-redemption enable --api-url type=string
+FLAG usetix vouchers on-site-redemption enable --count type=bool
+FLAG usetix vouchers on-site-redemption enable --ids-only type=bool
+FLAG usetix vouchers on-site-redemption enable --json type=bool
+FLAG usetix vouchers on-site-redemption enable --profile type=string
+FLAG usetix vouchers on-site-redemption enable --quiet type=bool
+FLAG usetix vouchers on-site-redemption enable --styled type=bool
+FLAG usetix vouchers on-site-redemption enable --yes type=bool
+FLAG usetix vouchers on-site-redemption status --agent type=bool
+FLAG usetix vouchers on-site-redemption status --api-url type=string
+FLAG usetix vouchers on-site-redemption status --count type=bool
+FLAG usetix vouchers on-site-redemption status --ids-only type=bool
+FLAG usetix vouchers on-site-redemption status --json type=bool
+FLAG usetix vouchers on-site-redemption status --profile type=string
+FLAG usetix vouchers on-site-redemption status --quiet type=bool
+FLAG usetix vouchers on-site-redemption status --styled type=bool
 FLAG usetix vouchers products --agent type=bool
 FLAG usetix vouchers products --api-url type=string
 FLAG usetix vouchers products --count type=bool
@@ -1824,6 +1970,96 @@ FLAG usetix vouchers unblock --profile type=string
 FLAG usetix vouchers unblock --quiet type=bool
 FLAG usetix vouchers unblock --styled type=bool
 FLAG usetix vouchers unblock --yes type=bool
+FLAG usetix webhooks --agent type=bool
+FLAG usetix webhooks --api-url type=string
+FLAG usetix webhooks --count type=bool
+FLAG usetix webhooks --ids-only type=bool
+FLAG usetix webhooks --json type=bool
+FLAG usetix webhooks --profile type=string
+FLAG usetix webhooks --quiet type=bool
+FLAG usetix webhooks --styled type=bool
+FLAG usetix webhooks activate --agent type=bool
+FLAG usetix webhooks activate --api-url type=string
+FLAG usetix webhooks activate --count type=bool
+FLAG usetix webhooks activate --ids-only type=bool
+FLAG usetix webhooks activate --json type=bool
+FLAG usetix webhooks activate --profile type=string
+FLAG usetix webhooks activate --quiet type=bool
+FLAG usetix webhooks activate --styled type=bool
+FLAG usetix webhooks create --action type=stringSlice
+FLAG usetix webhooks create --agent type=bool
+FLAG usetix webhooks create --api-url type=string
+FLAG usetix webhooks create --count type=bool
+FLAG usetix webhooks create --ids-only type=bool
+FLAG usetix webhooks create --json type=bool
+FLAG usetix webhooks create --name type=string
+FLAG usetix webhooks create --profile type=string
+FLAG usetix webhooks create --quiet type=bool
+FLAG usetix webhooks create --styled type=bool
+FLAG usetix webhooks create --url type=string
+FLAG usetix webhooks delete --agent type=bool
+FLAG usetix webhooks delete --api-url type=string
+FLAG usetix webhooks delete --count type=bool
+FLAG usetix webhooks delete --ids-only type=bool
+FLAG usetix webhooks delete --json type=bool
+FLAG usetix webhooks delete --profile type=string
+FLAG usetix webhooks delete --quiet type=bool
+FLAG usetix webhooks delete --styled type=bool
+FLAG usetix webhooks delete --yes type=bool
+FLAG usetix webhooks deliveries --agent type=bool
+FLAG usetix webhooks deliveries --api-url type=string
+FLAG usetix webhooks deliveries --count type=bool
+FLAG usetix webhooks deliveries --ids-only type=bool
+FLAG usetix webhooks deliveries --json type=bool
+FLAG usetix webhooks deliveries --profile type=string
+FLAG usetix webhooks deliveries --quiet type=bool
+FLAG usetix webhooks deliveries --styled type=bool
+FLAG usetix webhooks events --action type=string
+FLAG usetix webhooks events --agent type=bool
+FLAG usetix webhooks events --api-url type=string
+FLAG usetix webhooks events --count type=bool
+FLAG usetix webhooks events --event type=string
+FLAG usetix webhooks events --ids-only type=bool
+FLAG usetix webhooks events --json type=bool
+FLAG usetix webhooks events --profile type=string
+FLAG usetix webhooks events --quiet type=bool
+FLAG usetix webhooks events --styled type=bool
+FLAG usetix webhooks list --agent type=bool
+FLAG usetix webhooks list --api-url type=string
+FLAG usetix webhooks list --count type=bool
+FLAG usetix webhooks list --ids-only type=bool
+FLAG usetix webhooks list --json type=bool
+FLAG usetix webhooks list --profile type=string
+FLAG usetix webhooks list --quiet type=bool
+FLAG usetix webhooks list --styled type=bool
+FLAG usetix webhooks redeliver --agent type=bool
+FLAG usetix webhooks redeliver --api-url type=string
+FLAG usetix webhooks redeliver --count type=bool
+FLAG usetix webhooks redeliver --ids-only type=bool
+FLAG usetix webhooks redeliver --json type=bool
+FLAG usetix webhooks redeliver --profile type=string
+FLAG usetix webhooks redeliver --quiet type=bool
+FLAG usetix webhooks redeliver --styled type=bool
+FLAG usetix webhooks redeliver --yes type=bool
+FLAG usetix webhooks show --agent type=bool
+FLAG usetix webhooks show --api-url type=string
+FLAG usetix webhooks show --count type=bool
+FLAG usetix webhooks show --ids-only type=bool
+FLAG usetix webhooks show --json type=bool
+FLAG usetix webhooks show --profile type=string
+FLAG usetix webhooks show --quiet type=bool
+FLAG usetix webhooks show --styled type=bool
+FLAG usetix webhooks update --action type=stringSlice
+FLAG usetix webhooks update --agent type=bool
+FLAG usetix webhooks update --api-url type=string
+FLAG usetix webhooks update --count type=bool
+FLAG usetix webhooks update --ids-only type=bool
+FLAG usetix webhooks update --json type=bool
+FLAG usetix webhooks update --name type=string
+FLAG usetix webhooks update --pause type=bool
+FLAG usetix webhooks update --profile type=string
+FLAG usetix webhooks update --quiet type=bool
+FLAG usetix webhooks update --styled type=bool
 SUB usetix analytics
 SUB usetix analytics revoke
 SUB usetix analytics share
@@ -1852,6 +2088,7 @@ SUB usetix design-versions publish
 SUB usetix design-versions rename
 SUB usetix design-versions show
 SUB usetix events
+SUB usetix events archive
 SUB usetix events arrivals
 SUB usetix events book
 SUB usetix events create
@@ -1873,6 +2110,7 @@ SUB usetix events holds list
 SUB usetix events holds release
 SUB usetix events holds release-places
 SUB usetix events holds remove-places
+SUB usetix events holds sell-places
 SUB usetix events holds send-link
 SUB usetix events holds show
 SUB usetix events holds update
@@ -1889,6 +2127,7 @@ SUB usetix events occupancy
 SUB usetix events open-answers
 SUB usetix events publish
 SUB usetix events show
+SUB usetix events unarchive
 SUB usetix events unpublish
 SUB usetix events update
 SUB usetix events upgrades
@@ -1898,6 +2137,11 @@ SUB usetix events upgrades pause
 SUB usetix events upgrades remove
 SUB usetix events upgrades resume
 SUB usetix events upgrades update
+SUB usetix events waitlist
+SUB usetix events waitlist entries
+SUB usetix events waitlist notify
+SUB usetix events waitlist remove
+SUB usetix events waitlist show
 SUB usetix free-pages
 SUB usetix free-pages blocks
 SUB usetix free-pages blocks hide
@@ -1917,6 +2161,7 @@ SUB usetix orders archive
 SUB usetix orders cancel
 SUB usetix orders list
 SUB usetix orders refund
+SUB usetix orders resend-confirmation
 SUB usetix orders show
 SUB usetix orders unarchive
 SUB usetix profile
@@ -1979,6 +2224,10 @@ SUB usetix vouchers block
 SUB usetix vouchers import
 SUB usetix vouchers issue
 SUB usetix vouchers list
+SUB usetix vouchers on-site-redemption
+SUB usetix vouchers on-site-redemption disable
+SUB usetix vouchers on-site-redemption enable
+SUB usetix vouchers on-site-redemption status
 SUB usetix vouchers products
 SUB usetix vouchers products archive
 SUB usetix vouchers products create
@@ -1990,3 +2239,13 @@ SUB usetix vouchers report
 SUB usetix vouchers retry-delivery
 SUB usetix vouchers show
 SUB usetix vouchers unblock
+SUB usetix webhooks
+SUB usetix webhooks activate
+SUB usetix webhooks create
+SUB usetix webhooks delete
+SUB usetix webhooks deliveries
+SUB usetix webhooks events
+SUB usetix webhooks list
+SUB usetix webhooks redeliver
+SUB usetix webhooks show
+SUB usetix webhooks update

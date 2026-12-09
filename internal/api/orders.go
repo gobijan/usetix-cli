@@ -234,3 +234,9 @@ func (client *Client) UnarchiveOrder(ctx context.Context, identifier string) (Or
 	err := client.delete(ctx, "/admin/orders/"+url.PathEscape(identifier)+"/archival.json", &order)
 	return order, err
 }
+
+func (client *Client) ResendOrderConfirmation(ctx context.Context, identifier string) (Order, error) {
+	var order Order
+	_, err := client.post(ctx, "/admin/orders/"+url.PathEscape(identifier)+"/confirmation_resend.json", nil, &order)
+	return order, err
+}

@@ -318,3 +318,25 @@ func (client *Client) ApplyVoucherImport(ctx context.Context, id string) (Vouche
 	_, err := client.post(ctx, "/admin/voucher_imports/"+url.PathEscape(id)+"/application.json", nil, &voucherImport)
 	return voucherImport, err
 }
+
+type VoucherOnSiteRedemption struct {
+	Enabled bool `json:"enabled"`
+}
+
+func (client *Client) GetVoucherOnSiteRedemption(ctx context.Context) (VoucherOnSiteRedemption, error) {
+	var setting VoucherOnSiteRedemption
+	err := client.get(ctx, "/admin/voucher_on_site_redemption.json", &setting)
+	return setting, err
+}
+
+func (client *Client) EnableVoucherOnSiteRedemption(ctx context.Context) (VoucherOnSiteRedemption, error) {
+	var setting VoucherOnSiteRedemption
+	_, err := client.post(ctx, "/admin/voucher_on_site_redemption.json", nil, &setting)
+	return setting, err
+}
+
+func (client *Client) DisableVoucherOnSiteRedemption(ctx context.Context) (VoucherOnSiteRedemption, error) {
+	var setting VoucherOnSiteRedemption
+	err := client.delete(ctx, "/admin/voucher_on_site_redemption.json", &setting)
+	return setting, err
+}
