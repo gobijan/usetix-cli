@@ -29,6 +29,8 @@ type eventFlags struct {
 	salesStartsAt     string
 	salesEndsAt       string
 	listed            bool
+	seatMap3D         bool
+	seatMap3DFirst    bool
 	waitlistEnabled   bool
 	waitlistAutomatic bool
 	minimumAge        int
@@ -316,6 +318,8 @@ func addEventFlags(command *cobra.Command, flags *eventFlags) {
 	set.StringVar(&flags.salesStartsAt, "sales-starts-at", "", "sales start time (ISO 8601)")
 	set.StringVar(&flags.salesEndsAt, "sales-ends-at", "", "sales end time (ISO 8601)")
 	set.BoolVar(&flags.listed, "listed", true, "list the event in the public shop")
+	set.BoolVar(&flags.seatMap3D, "seat-map-3d", false, "enable the interactive 3D seat view on seated events")
+	set.BoolVar(&flags.seatMap3DFirst, "seat-map-3d-first", false, "open seat selection in 3D first when --seat-map-3d is enabled")
 	set.BoolVar(&flags.waitlistEnabled, "waitlist-enabled", false, "show waitlist signup on the event page when sold out or before sales start")
 	set.BoolVar(&flags.waitlistAutomatic, "waitlist-automatic", true, "automatically notify waitlist subscribers when places open")
 	set.IntVar(&flags.minimumAge, "minimum-age", 0, "minimum attendee age")
@@ -362,6 +366,12 @@ func eventAttributes(command *cobra.Command, flags *eventFlags) map[string]any {
 	}
 	if set.Changed("listed") {
 		attributes["listed"] = flags.listed
+	}
+	if set.Changed("seat-map-3d") {
+		attributes["seat_map_3d"] = flags.seatMap3D
+	}
+	if set.Changed("seat-map-3d-first") {
+		attributes["seat_map_3d_first"] = flags.seatMap3DFirst
 	}
 	if set.Changed("waitlist-enabled") {
 		attributes["waitlist_enabled"] = flags.waitlistEnabled
@@ -446,8 +456,18 @@ func renderEventDetail(event api.EventDetail) output.StyledRenderer {
 			fmt.Sprintf("  Sold      %d tickets in %d orders", event.Stats.SoldCount, event.Stats.TotalOrders),
 			fmt.Sprintf("  Revenue   %s %s", event.Stats.TotalRevenue.Amount, event.Stats.TotalRevenue.Currency),
 		)
+		if event.Stats.HardTicketAdmissionsCount > 0 {
+			lines = append(lines, fmt.Sprintf("  Printed   %d hard tickets", event.Stats.HardTicketAdmissionsCount))
+		}
 		if event.Stats.RemainingCount != nil {
 			lines = append(lines, fmt.Sprintf("  Remaining %d", *event.Stats.RemainingCount))
+		}
+		if event.SeatMap3D != nil && *event.SeatMap3D {
+			view3D := "on"
+			if event.SeatMap3DFirst != nil && *event.SeatMap3DFirst {
+				view3D = "on (opens in 3D)"
+			}
+			lines = append(lines, "  3D view   "+view3D)
 		}
 		for _, line := range lines {
 			if _, err := fmt.Fprintln(destination, line); err != nil {

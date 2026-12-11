@@ -3,6 +3,9 @@ package cli
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -129,5 +132,72 @@ func TestOrdersResendConfirmationVouchersOnSiteAndHoldsSellPlaces(t *testing.T) 
 	}
 	if !reflect.DeepEqual(lastBody, wantBody) {
 		t.Fatalf("sell-places body: got %#v, want %#v", lastBody, wantBody)
+	}
+}
+
+func TestSeatMap3DAndHardTicketBatchPDF(t *testing.T) {
+	var requests []string
+	var lastBody map[string]any
+	_, env := ticketUpgradeServer(t, func(w http.ResponseWriter, r *http.Request, received map[string]any) {
+		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		lastBody = received
+		switch {
+		case r.Method == http.MethodPatch && r.URL.Path == "/admin/events/spring-showcase.json":
+			_, _ = io.WriteString(w, `{"id":1,"slug":"spring-showcase","title":"Spring Showcase","published":true,"listed":true,"seat_map_3d":true,"seat_map_3d_first":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/events/spring-showcase.json":
+			_, _ = io.WriteString(w, `{"id":1,"slug":"spring-showcase","title":"Spring Showcase","published":true,"listed":true,"seat_map_3d":true,"seat_map_3d_first":true,"stats":{"sold_count":10,"admission_count":110,"hard_ticket_admissions_count":100,"total_orders":5,"total_revenue":{"amount":"250.00","currency":"EUR"}},"tickets_breakdown":[]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	// Update 3D seat view flags
+	stdout, stderr, code := runCLI(t, []string{"events", "update", "spring-showcase", "--seat-map-3d", "--seat-map-3d-first", "--json"}, "", env, nil)
+	if code != 0 || stderr != "" || !reflect.DeepEqual(requests, []string{"PATCH /admin/events/spring-showcase.json"}) {
+		t.Fatalf("update 3D seat view: %d %v %s %s", code, requests, stdout, stderr)
+	}
+	if !reflect.DeepEqual(lastBody, map[string]any{"seat_map_3d": true, "seat_map_3d_first": true}) {
+		t.Fatalf("3D update body: %#v", lastBody)
+	}
+
+	// Show event displays 3D view and hard-ticket count
+	requests = nil
+	stdout, stderr, code = runCLI(t, []string{"--styled", "events", "show", "spring-showcase"}, "", env, nil)
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "100 hard tickets") || !strings.Contains(stdout, "on (opens in 3D)") {
+		t.Fatalf("events show styled: %d %q %q", code, stdout, stderr)
+	}
+
+	// Download hard-ticket batch PDF
+	var accept string
+	pdfServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		accept = r.Header.Get("Accept")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/orders/8WZN-28GT/tickets.pdf":
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = io.WriteString(w, "%PDF-1.4\n%hard-ticket-batch\n")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer pdfServer.Close()
+
+	pdfEnv := map[string]string{
+		"USETIX_API_URL":    pdfServer.URL,
+		"USETIX_TOKEN":      "test-token",
+		"USETIX_NO_KEYRING": "1",
+		"XDG_CONFIG_HOME":   t.TempDir(),
+	}
+	pdfPath := filepath.Join(t.TempDir(), "tickets-8WZN-28GT.pdf")
+	stdout, stderr, code = runCLI(t, []string{"orders", "tickets", "8WZN-28GT", "--output", pdfPath, "--json"}, "", pdfEnv, nil)
+	if code != 0 || stderr != "" || accept != "application/pdf" || !strings.Contains(stdout, `"content_type": "application/pdf"`) {
+		t.Fatalf("orders tickets: %d %q %s %s", code, accept, stdout, stderr)
+	}
+	content, err := os.ReadFile(pdfPath)
+	if err != nil || string(content) != "%PDF-1.4\n%hard-ticket-batch\n" {
+		t.Fatalf("pdf file content: %q, err=%v", string(content), err)
 	}
 }

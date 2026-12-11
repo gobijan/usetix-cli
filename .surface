@@ -102,6 +102,7 @@ CMD usetix orders list
 CMD usetix orders refund
 CMD usetix orders resend-confirmation
 CMD usetix orders show
+CMD usetix orders tickets
 CMD usetix orders unarchive
 CMD usetix profile
 CMD usetix profile create
@@ -517,6 +518,8 @@ FLAG usetix events create --profile type=string
 FLAG usetix events create --quiet type=bool
 FLAG usetix events create --sales-ends-at type=string
 FLAG usetix events create --sales-starts-at type=string
+FLAG usetix events create --seat-map-3d type=bool
+FLAG usetix events create --seat-map-3d-first type=bool
 FLAG usetix events create --show-end-time type=bool
 FLAG usetix events create --slug type=string
 FLAG usetix events create --starts-at type=string
@@ -912,6 +915,8 @@ FLAG usetix events update --profile type=string
 FLAG usetix events update --quiet type=bool
 FLAG usetix events update --sales-ends-at type=string
 FLAG usetix events update --sales-starts-at type=string
+FLAG usetix events update --seat-map-3d type=bool
+FLAG usetix events update --seat-map-3d-first type=bool
 FLAG usetix events update --show-end-time type=bool
 FLAG usetix events update --slug type=string
 FLAG usetix events update --starts-at type=string
@@ -1241,6 +1246,15 @@ FLAG usetix orders show --json type=bool
 FLAG usetix orders show --profile type=string
 FLAG usetix orders show --quiet type=bool
 FLAG usetix orders show --styled type=bool
+FLAG usetix orders tickets --agent type=bool
+FLAG usetix orders tickets --api-url type=string
+FLAG usetix orders tickets --count type=bool
+FLAG usetix orders tickets --ids-only type=bool
+FLAG usetix orders tickets --json type=bool
+FLAG usetix orders tickets --output type=string
+FLAG usetix orders tickets --profile type=string
+FLAG usetix orders tickets --quiet type=bool
+FLAG usetix orders tickets --styled type=bool
 FLAG usetix orders unarchive --agent type=bool
 FLAG usetix orders unarchive --api-url type=string
 FLAG usetix orders unarchive --count type=bool
@@ -2163,6 +2177,7 @@ SUB usetix orders list
 SUB usetix orders refund
 SUB usetix orders resend-confirmation
 SUB usetix orders show
+SUB usetix orders tickets
 SUB usetix orders unarchive
 SUB usetix profile
 SUB usetix profile create

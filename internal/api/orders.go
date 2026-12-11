@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 )
@@ -239,4 +240,10 @@ func (client *Client) ResendOrderConfirmation(ctx context.Context, identifier st
 	var order Order
 	_, err := client.post(ctx, "/admin/orders/"+url.PathEscape(identifier)+"/confirmation_resend.json", nil, &order)
 	return order, err
+}
+
+// ExportOrderTicketsPDF streams the multi-page A4 print PDF of a hard-ticket
+// batch to the writer open returns.
+func (client *Client) ExportOrderTicketsPDF(ctx context.Context, identifier string, open func() (io.Writer, error)) (APIResponse, int64, error) {
+	return client.Export(ctx, "/admin/orders/"+url.PathEscape(identifier)+"/tickets.pdf", "application/pdf", open)
 }

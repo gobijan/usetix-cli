@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
@@ -29,7 +30,7 @@ Listing and pagination:
 When another page exists, the list output prints the next cursor. Pass it to
 --page to continue, or use --all for the complete filtered result.
 
-Order identifiers accepted by show, refund, cancel, resend-confirmation, archive, and unarchive:
+Order identifiers accepted by show, tickets, refund, cancel, resend-confirmation, archive, and unarchive:
   Order code  Human-friendly code, for example 8WZN-28GT
   Public ID   Stable API identifier, for example sm1KWiRAShvptqKrYzh6AKKJ
 
@@ -41,6 +42,7 @@ Formatting and letter case in an order code are ignored.`,
 	command.AddCommand(
 		newOrdersList(runtime),
 		newOrdersShow(runtime),
+		newOrdersTickets(runtime),
 		newOrdersRefund(runtime),
 		newOrdersCancel(runtime),
 		newOrdersResendConfirmation(runtime),
@@ -138,6 +140,55 @@ IDENTIFIER may be the human order code (8WZN-28GT) or the stable public ID
 			return runtime.Output().OK(order, renderOrderDetail(order), output.WithSummary("Order "+order.DisplayNumber))
 		},
 	}
+}
+
+func newOrdersTickets(runtime *appctx.Runtime) *cobra.Command {
+	var outputPath string
+	command := &cobra.Command{
+		Use:   "tickets IDENTIFIER",
+		Short: "Download the multi-page print PDF for a hard-ticket batch",
+		Long: `Download every active ticket of a hard-ticket batch as one multi-page A4 print
+PDF (one ticket per page). Requires an owner or manager token; non-hard-ticket
+orders or cancelled batches return 404. Use --output - to write to stdout.`,
+		Example: `  usetix orders tickets 8WZN-28GT --output tickets-8WZN-28GT.pdf`,
+		Args:    requireOrderIdentifier("tickets"),
+		RunE: func(command *cobra.Command, args []string) error {
+			client, _, err := runtime.APIClient()
+			if err != nil {
+				return err
+			}
+			var file *os.File
+			open := func() (io.Writer, error) {
+				if outputPath == "-" {
+					return runtime.Stdout, nil
+				}
+				created, err := os.Create(outputPath)
+				if err != nil {
+					return nil, fmt.Errorf("create output file: %w", err)
+				}
+				file = created
+				return created, nil
+			}
+			response, written, err := client.ExportOrderTicketsPDF(command.Context(), args[0], open)
+			if file != nil {
+				if closeErr := file.Close(); err == nil {
+					err = closeErr
+				}
+			}
+			if err != nil {
+				return exportError(err)
+			}
+			if outputPath == "-" {
+				return nil
+			}
+			result := map[string]any{"path": outputPath, "bytes": written, "content_type": response.ContentType}
+			return runtime.Output().OK(result, renderSimpleAction(fmt.Sprintf("Saved %d bytes to %s", written, outputPath)),
+				output.WithSummary("Download complete"), output.WithMeta("status", response.StatusCode))
+		},
+	}
+	command.Flags().StringVarP(&outputPath, "output", "o", "", "file to write the PDF to, or - for stdout")
+	_ = command.MarkFlagRequired("output")
+	return command
 }
 
 func newOrdersRefund(runtime *appctx.Runtime) *cobra.Command {

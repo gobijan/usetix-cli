@@ -73,6 +73,7 @@ usetix events create --title "Summer Festival" --venue-id 7 \
 usetix events update summer-festival --attendee-note "Bring your ID to the entrance"
 usetix events update summer-festival --attendee-note "" # Clear the note
 usetix events update summer-festival --listed=false
+usetix events update summer-festival --seat-map-3d --seat-map-3d-first
 usetix events publish summer-festival
 usetix events unpublish summer-festival
 usetix events archive summer-festival --yes
@@ -92,6 +93,7 @@ usetix customers contacts log 17 --kind email_sent --note "Asked for the missing
 
 usetix orders list --period month --event summer-festival
 usetix orders show abcd1234efgh5678
+usetix orders tickets abcd1234efgh5678 --output tickets.pdf
 usetix orders refund abcd1234efgh5678 --amount 5.00 --yes
 usetix orders cancel abcd1234efgh5678 --yes
 usetix orders resend-confirmation abcd1234efgh5678 --yes

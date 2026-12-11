@@ -30,6 +30,8 @@ type Event struct {
 	SalesEndsAt       *string         `json:"sales_ends_at"`
 	Published         bool            `json:"published"`
 	Listed            bool            `json:"listed"`
+	SeatMap3D         *bool           `json:"seat_map_3d,omitempty"`
+	SeatMap3DFirst    *bool           `json:"seat_map_3d_first,omitempty"`
 	ArchivedAt        *string         `json:"archived_at,omitempty"`
 	WaitlistEnabled   *bool           `json:"waitlist_enabled,omitempty"`
 	WaitlistAutomatic *bool           `json:"waitlist_automatic,omitempty"`
@@ -46,14 +48,15 @@ type Venue struct {
 }
 
 type EventStats struct {
-	SoldCount         int      `json:"sold_count"`
-	AdmissionCount    int      `json:"admission_count"`
-	RemainingCount    *int     `json:"remaining_count"`
-	TotalOrders       int      `json:"total_orders"`
-	TotalRevenue      Money    `json:"total_revenue"`
-	RedemptionRate    *float64 `json:"redemption_rate"`
-	CapacityConsumed  *int     `json:"capacity_consumed"`
-	CapacityRemaining *int     `json:"capacity_remaining"`
+	SoldCount                 int      `json:"sold_count"`
+	AdmissionCount            int      `json:"admission_count"`
+	HardTicketAdmissionsCount int      `json:"hard_ticket_admissions_count,omitempty"`
+	RemainingCount            *int     `json:"remaining_count"`
+	TotalOrders               int      `json:"total_orders"`
+	TotalRevenue              Money    `json:"total_revenue"`
+	RedemptionRate            *float64 `json:"redemption_rate"`
+	CapacityConsumed          *int     `json:"capacity_consumed"`
+	CapacityRemaining         *int     `json:"capacity_remaining"`
 }
 
 type TicketBreakdown struct {
