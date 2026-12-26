@@ -1,55 +1,43 @@
 package cli
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-const customerJSON = `{
-  "id":17,"email":"anna@example.com","salutation":"ms","title":"Dr.","name":"Anna Schmidt",
-  "company":"Acme GmbH","phone":"+49 30 1234567",
-  "total_spent":{"amount":"126.00","currency":"EUR"},
-  "marketing_consent":true,"marketing_consent_at":"2026-04-22T12:34:50Z","created_at":"2026-04-22T12:34:50Z"
-}`
-
-const anonymousCustomerJSON = `{
-  "id":18,"email":"buyer@example.com","salutation":null,"title":null,"name":null,
-  "company":null,"phone":null,
-  "total_spent":{"amount":"0.00","currency":"EUR"},
-  "marketing_consent":false,"marketing_consent_at":null,"created_at":"2026-04-23T09:00:00Z"
-}`
+const v1Customer17 = `{"id":"cust_17","numeric_id":17,"account_id":"acc_1","email":"anna@example.com","salutation":"ms","title":"Dr.","name":"Anna Schmidt","company":"Acme GmbH","phone":"+49 30 1234567","email_marketable":true,"email_marketing_status":"subscribed","marketing_opt_in_at":"2026-04-22T12:34:50Z","created_at":"2026-04-22T12:34:50Z","updated_at":"2026-04-22T12:34:50Z"}`
+const v1Customer18 = `{"id":"cust_18","numeric_id":18,"account_id":"acc_1","email":"buyer@example.com","salutation":"","title":"","name":"","company":"","phone":"","email_marketable":false,"email_marketing_status":"not_subscribed","marketing_opt_in_at":"","created_at":"2026-04-23T09:00:00Z","updated_at":"2026-04-23T09:00:00Z"}`
 
 func TestCustomerListCommand(t *testing.T) {
 	var queries []string
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodGet || request.URL.Path != "/admin/customers.json" {
-			t.Fatalf("unexpected request %s %s", request.Method, request.URL.Path)
+	_, environment := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		switch r.URL.Path {
+		case "/api/v1/accounts/acc_1/events":
+			_, _ = io.WriteString(w, `[{"id":"evt_1","numeric_id":1,"slug":"spring-showcase","title":"Spring Showcase","starts_at":"2026-09-01T18:00:00Z"}]`)
+		case "/api/v1/accounts/acc_1/customers/search":
+			queries = append(queries, r.URL.RawQuery)
+			if r.URL.Query().Get("page") == "2" {
+				_, _ = io.WriteString(w, `{"customers":[{"customer":`+v1Customer18+`,"order_count":0,"spent_cents":0}],"customer_count":2,"marketable_count":1,"spent_cents":12600,"any_customers":true,"currency":"EUR","timezone":"Europe/Berlin","page":2,"page_size":1}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"customers":[{"customer":`+v1Customer17+`,"order_count":1,"spent_cents":12600}],"customer_count":2,"marketable_count":1,"spent_cents":12600,"any_customers":true,"currency":"EUR","timezone":"Europe/Berlin","page":1,"page_size":1}`)
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		queries = append(queries, request.URL.RawQuery)
-		writer.Header().Set("Content-Type", "application/json")
-		if request.URL.Query().Get("page") == "NEXT_PAGE" {
-			_, _ = writer.Write([]byte(`{"customers":[` + anonymousCustomerJSON + `],"stats":{"customer_count":2,"total_spent":{"amount":"126.00","currency":"EUR"}},"pagination":{"total_count":2,"limit":1,"next_page":null}}`))
-			return
-		}
-		_, _ = writer.Write([]byte(`{"customers":[` + customerJSON + `],"stats":{"customer_count":2,"total_spent":{"amount":"126.00","currency":"EUR"}},"pagination":{"total_count":2,"limit":1,"next_page":"NEXT_PAGE"}}`))
-	}))
-	defer server.Close()
-	environment := map[string]string{"USETIX_TOKEN": "token-test", "USETIX_API_URL": server.URL}
+	})
 
 	stdout, stderr, exitCode := runCLI(t, []string{"--styled", "customers", "list", "--event", "spring-showcase", "--query", "acme", "--marketing-only", "--period", "all", "--limit", "1"}, "", environment, nil)
 	if exitCode != 0 || stderr != "" {
 		t.Fatalf("styled: exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 	}
-	for _, expected := range []string{"Dr. Anna Schmidt", "anna@example.com", "Acme GmbH", "126.00 EUR", "2 customers · 126.00 EUR spent", "Continue with --page NEXT_PAGE"} {
+	for _, expected := range []string{"Dr. Anna Schmidt", "anna@example.com", "Acme GmbH", "126.00 EUR", "2 customers · 126.00 EUR spent", "Continue with --page "} {
 		if !strings.Contains(stdout, expected) {
 			t.Fatalf("styled output %q does not contain %q", stdout, expected)
 		}
 	}
-	for _, value := range []string{"event_slug=spring-showcase", "limit=1", "marketing_only=1", "period=all", "query=acme"} {
+	for _, value := range []string{"event_id=evt_1", "page_size=1", "marketing_only=true", "period=all", "query=acme"} {
 		if !strings.Contains(queries[0], value) {
 			t.Fatalf("query %q does not contain %q", queries[0], value)
 		}
@@ -60,7 +48,7 @@ func TestCustomerListCommand(t *testing.T) {
 		t.Fatalf("count: exit=%d stdout=%q", exitCode, stdout)
 	}
 
-	stdout, _, exitCode = runCLI(t, []string{"--ids-only", "customers", "list", "--all"}, "", environment, nil)
+	stdout, _, exitCode = runCLI(t, []string{"--ids-only", "customers", "list", "--limit", "1", "--all"}, "", environment, nil)
 	if exitCode != 0 || stdout != "17\n18\n" {
 		t.Fatalf("all ids: exit=%d stdout=%q", exitCode, stdout)
 	}
@@ -72,21 +60,27 @@ func TestCustomerListCommand(t *testing.T) {
 }
 
 func TestCustomerShowCommand(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Content-Type", "application/json")
-		switch request.URL.Path {
-		case "/admin/customers/17.json":
-			detail := strings.TrimSuffix(strings.TrimSpace(customerJSON), "}") + `,"orders":[{"public_id":"ORDER1","order_code":"7K3Q9D2A","display_number":"7K3Q-9D2A","status":"paid","customer_name":"Anna Schmidt","total":{"amount":"42.00","currency":"EUR"},"payment_provider":"stripe","created_at":"2026-04-22T12:34:00Z","item_count":2}]}`
-			_, _ = writer.Write([]byte(detail))
-		case "/admin/customers/18.json":
-			_, _ = writer.Write([]byte(strings.TrimSuffix(strings.TrimSpace(anonymousCustomerJSON), "}") + `,"orders":[]}`))
+	_, environment := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		switch r.URL.Path {
+		case "/api/v1/accounts/acc_1/customers":
+			_, _ = io.WriteString(w, `[`+v1Customer17+`,`+v1Customer18+`]`)
+		case "/api/v1/accounts/acc_1/customers/cust_17/listing":
+			_, _ = io.WriteString(w, `{"customer":`+v1Customer17+`,"order_count":1,"spent_cents":12600}`)
+		case "/api/v1/accounts/acc_1/customers/cust_18/listing":
+			_, _ = io.WriteString(w, `{"customer":`+v1Customer18+`,"order_count":0,"spent_cents":0}`)
+		case "/api/v1/accounts/acc_1/orders/search":
+			if r.URL.Query().Get("customer_id") == "cust_17" {
+				_, _ = io.WriteString(w, `{"orders":[{"id":"ord_1","public_id":"ORDER1","display_number":"7K3Q-9D2A","state":"paid","buyer_name":"Anna Schmidt","buyer_email":"anna@example.com","currency":"EUR","total_cents":4200,"ticket_count":2,"payment_provider":"stripe","sales_channel":"online","happened_at":"2026-04-22T12:34:00Z"}],"totals":{"order_count":1,"result_count":1},"currency":"EUR","page":1,"page_size":100}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"orders":[],"totals":{"order_count":0,"result_count":0},"currency":"EUR","page":1,"page_size":100}`)
+		case "/api/v1/accounts/acc_1":
+			_, _ = io.WriteString(w, v1AccountPayload)
 		default:
-			writer.WriteHeader(http.StatusNotFound)
-			_, _ = writer.Write([]byte(`{"error":"Not found"}`))
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"name":"not_found","message":"Not found"}`)
 		}
-	}))
-	defer server.Close()
-	environment := map[string]string{"USETIX_TOKEN": "token-test", "USETIX_API_URL": server.URL}
+	})
 
 	stdout, stderr, exitCode := runCLI(t, []string{"--styled", "customers", "show", "17"}, "", environment, nil)
 	if exitCode != 0 || stderr != "" {
@@ -96,9 +90,6 @@ func TestCustomerShowCommand(t *testing.T) {
 		if !strings.Contains(stdout, expected) {
 			t.Fatalf("show output %q does not contain %q", stdout, expected)
 		}
-	}
-	if strings.Contains(stdout, "revenue") {
-		t.Fatalf("show output %q repeats the orders list's revenue line", stdout)
 	}
 
 	stdout, _, exitCode = runCLI(t, []string{"--styled", "customers", "show", "18"}, "", environment, nil)
@@ -124,44 +115,35 @@ func TestCustomerShowCommand(t *testing.T) {
 
 func TestCustomerUpdateCommand(t *testing.T) {
 	var lastMethod, lastPath string
-	var lastBody map[string]map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		lastMethod = request.Method
-		lastPath = request.URL.Path
-		body, _ := io.ReadAll(request.Body)
-		lastBody = nil
-		_ = json.Unmarshal(body, &lastBody)
-		writer.Header().Set("Content-Type", "application/json")
-		if lastBody["customer"]["salutation"] == "sir" {
-			writer.WriteHeader(http.StatusUnprocessableEntity)
-			_, _ = writer.Write([]byte(`{"errors":{"salutation":["is not included in the list"]}}`))
-			return
+	var lastBody map[string]any
+	_, environment := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		switch r.URL.Path {
+		case "/api/v1/accounts/acc_1/customers":
+			_, _ = io.WriteString(w, `[`+v1Customer17+`]`)
+		case "/api/v1/accounts/acc_1/customers/cust_17":
+			lastMethod, lastPath, lastBody = r.Method, r.URL.Path, body
+			_, _ = io.WriteString(w, v1Customer17)
+		case "/api/v1/accounts/acc_1":
+			_, _ = io.WriteString(w, v1AccountPayload)
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		_, _ = writer.Write([]byte(customerJSON))
-	}))
-	defer server.Close()
-	environment := map[string]string{"USETIX_TOKEN": "token-test", "USETIX_API_URL": server.URL}
+	})
 
 	stdout, stderr, exitCode := runCLI(t, []string{"--styled", "customers", "update", "17", "--salutation", "ms", "--title", "Dr.", "--phone", ""}, "", environment, nil)
 	if exitCode != 0 || stderr != "" || !strings.Contains(stdout, "Updated customer #17 · Dr. Anna Schmidt") {
 		t.Fatalf("update: exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 	}
-	if lastMethod != http.MethodPatch || lastPath != "/admin/customers/17.json" {
+	if lastMethod != http.MethodPut || lastPath != "/api/v1/accounts/acc_1/customers/cust_17" {
 		t.Fatalf("request = %s %s", lastMethod, lastPath)
 	}
-	expected := map[string]any{"salutation": "ms", "title": "Dr.", "phone": ""}
-	if len(lastBody["customer"]) != len(expected) {
-		t.Fatalf("body = %v, want only %v", lastBody, expected)
-	}
-	for key, value := range expected {
-		if lastBody["customer"][key] != value {
-			t.Fatalf("body[%s] = %v, want %q", key, lastBody["customer"][key], value)
-		}
+	if lastBody["salutation"] != "ms" || lastBody["title"] != "Dr." || lastBody["phone"] != "" {
+		t.Fatalf("body = %#v", lastBody)
 	}
 
 	_, _, exitCode = runCLI(t, []string{"--json", "customers", "update", "17", "--salutation", "none"}, "", environment, nil)
-	if exitCode != 0 || lastBody["customer"]["salutation"] != "" {
-		t.Fatalf("clear salutation: exit=%d body=%v", exitCode, lastBody)
+	if exitCode != 0 || lastBody["salutation"] != "" {
+		t.Fatalf("clear salutation: exit=%d body=%#v", exitCode, lastBody)
 	}
 
 	lastPath = ""

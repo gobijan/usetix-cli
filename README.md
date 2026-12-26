@@ -1,14 +1,15 @@
 # Usetix CLI
 
 A fast, scriptable command-line client for the [Usetix](https://www.usetix.io)
-JSON API.
+`/api/v1` JSON API.
 
 The CLI uses [Cobra](https://github.com/spf13/cobra) for its command surface,
 [Basecamp's shared CLI toolkit](https://github.com/basecamp/cli) for profiles,
 credentials, structured output, and surface snapshots, and
 [Lip Gloss](https://github.com/charmbracelet/lipgloss) for terminal presentation.
 It stays a thin client: authorization, validation, and business rules remain in
-the Usetix application.
+the Usetix application. Your account ID is discovered automatically once per
+invocation via `GET /api/v1/integrations/me`.
 
 ## Install
 
@@ -130,10 +131,9 @@ usetix profile list
 
 Voucher lists use the same opaque cursor pagination as orders: use `--limit`
 and `--page` for manual paging or `--all` to fetch every match. `vouchers
-import --apply --yes` queues the atomic import and returns status
-`applying`. Scripts that must wait can poll
-`usetix api get /admin/voucher_imports/IMPORT_ID` until the status is `applied`
-or `failed`.
+import --apply --yes` applies the atomic import via `/api/v1`. Scripts that
+inspect an import can call
+`usetix api GET /api/v1/accounts/{account_id}/voucher-imports/IMPORT_ID`.
 
 `orders show` prints commercial product lines separately from ticket admissions,
 so mixed ticket and voucher orders remain understandable. Order search also
@@ -205,37 +205,39 @@ See the [Tasks API](https://www.usetix.io/docs/api/tasks/) for the upload contra
 ## Complete API access
 
 Typed commands are the friendly path. The `api` command provides immediate
-access to every existing JSON endpoint without inventing a parallel API:
+access to every `/api/v1` endpoint without inventing a parallel API. `{account_id}`
+in the path is substituted automatically from `GET /api/v1/integrations/me`:
 
 ```sh
-usetix api GET /admin/orders
-usetix api GET '/admin/customers?query=ada@example.com'
-usetix api POST /admin/venues --data '{"name":"Halle 1","city":"Berlin"}'
-usetix api PATCH /admin/events/summer --data @event.json
-printf '%s' '{"listed":false}' | usetix api PATCH /admin/events/summer --data -
-usetix api DELETE /admin/performers/42 --yes
+usetix api GET /api/v1/integrations/me
+usetix api GET /api/v1/accounts/{account_id}/orders
+usetix api GET '/api/v1/accounts/{account_id}/customers/search?query=ada@example.com'
+usetix api POST /api/v1/accounts/{account_id}/venues --data '{"name":"Halle 1","city":"Berlin"}'
+usetix api PUT /api/v1/accounts/{account_id}/events/EVENT_ID --data @event.json
+printf '%s' '{"active":false}' | usetix api PUT /api/v1/accounts/{account_id}/webhooks/WEBHOOK_ID --data -
+usetix api DELETE /api/v1/accounts/{account_id}/performers/PERFORMER_ID --yes
 ```
+
+Passing a retired legacy `/admin/...` path fails immediately without sending a
+request and points to the matching `/api/v1` endpoint.
 
 Non-JSON responses — CSV, XLSX, and PDF exports — download with `--output`.
 A `GET` of an export authenticates with the same API token as JSON:
 
 ```sh
-usetix api GET /admin/orders.csv --output orders.csv
-usetix api GET '/admin/events/summer.xlsx' --output attendees.xlsx
-usetix api GET /admin/analytics.csv --output - > analytics.csv
+usetix api GET /api/v1/accounts/{account_id}/orders.csv --output orders.csv
+usetix api GET /api/v1/accounts/{account_id}/events/EVENT_ID/attendees.xlsx --output attendees.xlsx
+usetix api GET /api/v1/accounts/{account_id}/analytics/report.csv --output - > analytics.csv
 ```
 
-The unauthenticated public events feed lives on your shop host, not on
-`app.usetix.io`. Read `shop_url` from the shop settings, then point the CLI at
-it:
+The unauthenticated public shop and events endpoints live under `/api/v1/shops/{slug}`:
 
 ```sh
-usetix api GET /admin/account_settings/shop --quiet   # contains "shop_url"
-usetix api GET /events --no-auth --api-url https://your-subdomain.usetix.io
+usetix api GET /api/v1/shops/YOUR_SHOP_SLUG --no-auth
 ```
 
 `DELETE` always requires `--yes`. See [API-COVERAGE.md](API-COVERAGE.md) for the
-typed-command roadmap and direct coverage of the documented API.
+typed-command roadmap and direct `/api/v1` coverage.
 
 ## Output contract
 
@@ -265,7 +267,7 @@ Generate shell completion with `usetix completion bash`, `zsh`, `fish`, or
 
 Use one shared link for an account-free form with name, email, companions and
 the details you choose to ask. Inspect eligible ticket IDs and standing pools with
-`usetix api GET /admin/events/summer-festival/guest_list`, then configure the link:
+`usetix api GET /api/v1/accounts/{account_id}/events/EVENT_ID/tickets`, then create or inspect the link:
 
 ```sh
 usetix events guest-list create summer-festival \
@@ -404,7 +406,7 @@ usetix events duplicate friday-night
 
 `team access` replaces the complete event assignment. Roles are `scanner`, `manager`, `co_organizer`, or `promoter`. Team commands require venue access; external co-organizers create personal tokens under API Tokens in their dashboard sidebar and use the existing `usetix auth login`. Event commands and direct API requests then follow their current event assignments. Personal tokens cannot access the account-wide team, customer directory, refunds, shop/payment settings, or scanner.
 
-The event JSON includes `media` with gallery IDs and order. Upload files through the existing direct-upload API and use `usetix api PATCH /admin/events/SLUG --data @event.json` for gallery, artwork, video and document changes.
+The event JSON includes `media` with gallery IDs and order. Use `usetix api PUT /api/v1/accounts/{account_id}/events/EVENT_ID --data @event.json` for gallery, artwork, video and document changes.
 
 ### Promoters and promo codes
 
@@ -470,7 +472,7 @@ Cancellations and no-shows never refund the fee. Minimum spend is paid at the ve
 
 Offer an event's dearer ticket to buyers of a cheaper one at checkout, for
 example "+4 € Fastlane". Take ticket IDs from the suggestions `list` prints or
-from `usetix api GET /admin/events/summer-festival/tickets`.
+from `usetix api GET /api/v1/accounts/{account_id}/events/EVENT_ID/tickets`.
 
 ```sh
 usetix ticket-upgrades status
@@ -577,7 +579,7 @@ money was paid, never cash. Paid bookings need a venue token; personal
 co-organizer tokens book free tickets only.
 
 For an event without a seat map, pass quantities with `--ticket
-TICKET_ID=QUANTITY` (IDs from `usetix api GET /admin/events/SLUG/tickets`). For
+TICKET_ID=QUANTITY` (IDs from `usetix api GET /api/v1/accounts/{account_id}/events/EVENT_ID/tickets`). For
 a seated event, pass `--place` or `--table` IDs from `usetix events occupancy
 SLUG --state free` with `--category CATEGORY_ID=TICKET_ID` for each price
 category the occupancy lists; standing places take `--standing-area` with
@@ -703,7 +705,7 @@ usetix design-versions delete 4 --yes
 live with its version. `publish --yes` changes the live shop at once: it wears
 the version's look and shows its designs, and the version that was live is kept
 to go back to. The live version can't be deleted. A version's look is changed
-with `usetix api PATCH /admin/website/versions/4/look`.
+with `usetix api PUT /api/v1/accounts/{account_id}/website/versions/VERSION_ID/look`.
 
 Themes are Usetix's ready-made designs for a whole shop: a look, the designs for
 the home page and for all events' pages, and with some a few pages of the

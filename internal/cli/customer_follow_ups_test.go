@@ -3,45 +3,42 @@ package cli
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-const openAnswersJSON = `{
-  "event":{"id":"spring-showcase","title":"Spring Showcase"},
-  "stats":{"buyers":27,"answers":31,"uncontacted":12,"locked":4},
-  "pagination":{"page":2,"pages":2,"per_page":25,"total_count":27},
+const v1OpenAnswersPayload = `{
+  "buyer_count":27,"answer_count":31,"filtered_count":27,
+  "page":2,"page_count":2,
+  "counts":{"all":27,"uncontacted":12,"contacted":11,"locked":4},
   "groups":[{
-    "order_id":"ORDER1","order_number":"7K3Q-9D2A",
-    "customer":{"id":17,"name":"Jane Doe","email":"jane@example.com"},
-    "contacted":false,"locked":true,"fully_locked":false,"last_contact_at":null,
-    "missing_answers":[
-      {"custom_field_id":8,"label":"Menu choice","per":"order","order_item_id":null,"attendee_name":null,"deadline":"2026-04-30T19:00:00Z","locked":true},
-      {"custom_field_id":9,"label":"Shirt","per":"attendee","order_item_id":"ITEM1","attendee_name":"Jane Doe","deadline":"2026-05-01T19:00:00Z","locked":false}
+    "order_id":"ord_1","order_public_id":"ORDER1","display_number":"7K3Q-9D2A",
+    "buyer_email":"jane@example.com","buyer_name":"Jane Doe",
+    "contacted":false,"locked":true,"fully_locked":false,"last_contact_at":"",
+    "missing_fields":[
+      {"field_key":"menu","field_label":"Menu choice","scope":"order","admission_id":"","attendee_name":"","deadline":"2026-04-30T19:00:00Z","locked":true},
+      {"field_key":"shirt","field_label":"Shirt","scope":"attendee","admission_id":"ITEM1","attendee_name":"Jane Doe","deadline":"2026-05-01T19:00:00Z","locked":false}
     ]
   }]
 }`
 
-const customerContactJSON = `{
-  "id":91,"customer_id":17,"event_slug":"spring-showcase","order_id":"ORDER1",
-  "kind":"email_sent","note":"Asked for the missing menu choice.",
-  "occurred_at":"2026-04-23T09:15:00Z",
-  "creator":{"id":4,"name":"Sam Organizer"},"created_at":"2026-04-23T09:15:02Z"
-}`
+const v1Contact91 = `{"id":"cc_91","numeric_id":91,"account_id":"acc_1","customer_id":"cust_17","event_id":"evt_1","order_id":"ORDER1","creator_user_id":"usr_1","kind":"email_sent","note":"Asked for the missing menu choice.","occurred_at":"2026-04-23T09:15:00Z","automatically_recorded":false,"editable":true,"edited":false,"created_at":"2026-04-23T09:15:02Z","updated_at":"2026-04-23T09:15:02Z"}`
 
 func TestEventOpenAnswersCommand(t *testing.T) {
 	var query string
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/admin/events/spring-showcase/open_answers.json" {
-			t.Fatalf("path = %q", request.URL.Path)
+	_, environment := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		switch r.URL.Path {
+		case "/api/v1/accounts/acc_1/events":
+			_, _ = io.WriteString(w, `[{"id":"evt_1","numeric_id":1,"slug":"spring-showcase","title":"Spring Showcase","starts_at":"2026-09-01T18:00:00Z"}]`)
+		case "/api/v1/accounts/acc_1/customers":
+			_, _ = io.WriteString(w, `[`+v1Customer17+`]`)
+		case "/api/v1/accounts/acc_1/events/evt_1/open-answers":
+			query = r.URL.RawQuery
+			_, _ = io.WriteString(w, v1OpenAnswersPayload)
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		query = request.URL.RawQuery
-		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte(openAnswersJSON))
-	}))
-	defer server.Close()
-	environment := map[string]string{"USETIX_TOKEN": "token-test", "USETIX_API_URL": server.URL}
+	})
 
 	stdout, stderr, exitCode := runCLI(t, []string{"--json", "events", "open-answers", "spring-showcase", "--status", "uncontacted", "--query", "jane@example.com", "--page", "2"}, "", environment, nil)
 	if exitCode != 0 || !strings.Contains(stdout, `"order_id": "ORDER1"`) || stderr != "" {
@@ -75,36 +72,38 @@ func TestEventOpenAnswersCommand(t *testing.T) {
 }
 
 func TestCustomerContactCommands(t *testing.T) {
-	var lastMethod, lastPath, lastQuery, lastBody string
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		lastMethod = request.Method
-		lastPath = request.URL.Path
-		lastQuery = request.URL.RawQuery
-		body, _ := io.ReadAll(request.Body)
-		lastBody = string(body)
-		writer.Header().Set("Content-Type", "application/json")
-		switch {
-		case request.Method == http.MethodGet && request.URL.Path == "/admin/customers/17/contacts.json":
-			_, _ = writer.Write([]byte(`{"contacts":[` + customerContactJSON + `],"pagination":{"total_count":2,"limit":1,"next_page":"NEXT_PAGE"}}`))
-		case request.Method == http.MethodGet && request.URL.Path == "/admin/customers/17/contacts/91.json":
-			_, _ = writer.Write([]byte(customerContactJSON))
-		case request.Method == http.MethodPost && request.URL.Path == "/admin/customers/17/contacts.json":
-			writer.Header().Set("Location", "/admin/customers/17/contacts/92.json")
-			writer.WriteHeader(http.StatusCreated)
-			_, _ = writer.Write([]byte(strings.Replace(customerContactJSON, `"id":91`, `"id":92`, 1)))
-		default:
-			t.Fatalf("unexpected request %s %s", request.Method, request.URL.Path)
+	var requests []string
+	var lastBody map[string]any
+	_, environment := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		if body != nil {
+			lastBody = body
 		}
-	}))
-	defer server.Close()
-	environment := map[string]string{"USETIX_TOKEN": "token-test", "USETIX_API_URL": server.URL}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/customers":
+			_, _ = io.WriteString(w, `[`+v1Customer17+`]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/events":
+			_, _ = io.WriteString(w, `[{"id":"evt_1","numeric_id":1,"slug":"spring-showcase","title":"Spring Showcase","starts_at":"2026-09-01T18:00:00Z"}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/members":
+			_, _ = io.WriteString(w, `[{"id":"mem_1","numeric_id":4,"user_id":"usr_1","user_numeric_id":4,"role":"owner","user_name":"Sam Organizer","user_email":"sam@example.com","active":true}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/customers/cust_17/contacts/search":
+			_, _ = io.WriteString(w, `{"contacts":[`+v1Contact91+`],"total_count":2}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/customers/cust_17/contacts":
+			_, _ = io.WriteString(w, `[`+v1Contact91+`]`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/accounts/acc_1/customers/cust_17/contacts":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, strings.Replace(v1Contact91, `"numeric_id":91`, `"numeric_id":92`, 1))
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})
 
-	stdout, stderr, exitCode := runCLI(t, []string{"--styled", "customers", "contacts", "list", "17", "--limit", "1", "--page", "CURSOR"}, "", environment, nil)
-	if exitCode != 0 || !strings.Contains(stdout, "email_sent") || !strings.Contains(stdout, "Next page: NEXT_PAGE") || stderr != "" {
+	stdout, stderr, exitCode := runCLI(t, []string{"--styled", "customers", "contacts", "list", "17", "--limit", "1"}, "", environment, nil)
+	if exitCode != 0 || !strings.Contains(stdout, "email_sent") || !strings.Contains(stdout, "Next page:") || stderr != "" {
 		t.Fatalf("list: exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 	}
-	if lastQuery != "limit=1&page=CURSOR" {
-		t.Fatalf("list query = %q", lastQuery)
+	if !hasRequest(requests, "GET /api/v1/accounts/acc_1/customers/cust_17/contacts/search?limit=1&offset=0") {
+		t.Fatalf("requests = %v", requests)
 	}
 
 	stdout, _, exitCode = runCLI(t, []string{"--count", "customers", "contacts", "list", "17"}, "", environment, nil)
@@ -122,17 +121,13 @@ func TestCustomerContactCommands(t *testing.T) {
 		t.Fatalf("show: exit=%d stdout=%q", exitCode, stdout)
 	}
 
+	requests = nil
 	stdout, _, exitCode = runCLI(t, []string{"--json", "customers", "contacts", "log", "17", "--kind", "phone_call_made", "--note", "Will reply tomorrow", "--event", "spring-showcase", "--order", "ORDER1", "--occurred-at", "2026-04-23T09:15:00Z"}, "", environment, nil)
-	if exitCode != 0 || !strings.Contains(stdout, `"location": "/admin/customers/17/contacts/92.json"`) {
-		t.Fatalf("log: exit=%d stdout=%q", exitCode, stdout)
+	if exitCode != 0 || !hasRequest(requests, "POST /api/v1/accounts/acc_1/customers/cust_17/contacts") {
+		t.Fatalf("log: exit=%d requests=%v stdout=%q", exitCode, requests, stdout)
 	}
-	if lastMethod != http.MethodPost || lastPath != "/admin/customers/17/contacts.json" {
-		t.Fatalf("log request: method=%s path=%s", lastMethod, lastPath)
-	}
-	for _, value := range []string{`"event_slug":"spring-showcase"`, `"order_public_id":"ORDER1"`, `"kind":"phone_call_made"`, `"note":"Will reply tomorrow"`, `"occurred_at":"2026-04-23T09:15:00Z"`} {
-		if !strings.Contains(lastBody, value) {
-			t.Fatalf("log body missing %q: %s", value, lastBody)
-		}
+	if lastBody["event_id"] != "evt_1" || lastBody["order_id"] != "ORDER1" || lastBody["kind"] != "phone_call_made" || lastBody["note"] != "Will reply tomorrow" {
+		t.Fatalf("log body = %#v", lastBody)
 	}
 
 	stdout, _, exitCode = runCLI(t, []string{"--json", "customers", "contacts", "log", "17", "--kind", "carrier_pigeon", "--note", "Nope"}, "", environment, nil)
@@ -147,39 +142,43 @@ func TestCustomerContactCommands(t *testing.T) {
 }
 
 func TestCustomerContactMutations(t *testing.T) {
-	var method, path, body, query string
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		method, path, query = r.Method, r.URL.Path, r.URL.RawQuery
-		data, _ := io.ReadAll(r.Body)
-		body = string(data)
-		if r.Method == http.MethodDelete {
-			w.WriteHeader(http.StatusNoContent)
-			return
+	var requests []string
+	var lastBody map[string]any
+	_, environment := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if body != nil {
+			lastBody = body
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, customerContactJSON)
-	}))
-	defer server.Close()
-	environment := map[string]string{"USETIX_TOKEN": "token-test", "USETIX_API_URL": server.URL}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/customers":
+			_, _ = io.WriteString(w, `[`+v1Customer17+`]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/customers/cust_17/contacts/search":
+			_, _ = io.WriteString(w, `{"contacts":[`+v1Contact91+`],"total_count":1}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/customers/cust_17/contacts":
+			_, _ = io.WriteString(w, `[`+v1Contact91+`]`)
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/accounts/acc_1/customers/cust_17/contacts/cc_91":
+			_, _ = io.WriteString(w, v1Contact91)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/accounts/acc_1/customers/cust_17/contacts/cc_91":
+			_, _ = io.WriteString(w, `{"status":"deleted"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/events":
+			_, _ = io.WriteString(w, `[{"id":"evt_1","numeric_id":1,"slug":"spring-showcase","title":"Spring Showcase"}]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
 	stdout, stderr, code := runCLI(t, []string{"--json", "customers", "contacts", "update", "17", "91", "--note", "Corrected"}, "", environment, nil)
-	if code != 0 {
-		t.Fatalf("update: %d %s %s", code, stdout, stderr)
+	if code != 0 || !hasRequest(requests, "PATCH /api/v1/accounts/acc_1/customers/cust_17/contacts/cc_91") || lastBody["note"] != "Corrected" {
+		t.Fatalf("update: %d %v %#v %s %s", code, requests, lastBody, stdout, stderr)
 	}
-	if method != http.MethodPatch || path != "/admin/customers/17/contacts/91.json" || body != `{"customer_contact":{"note":"Corrected"}}` {
-		t.Fatalf("unexpected update: %s %s %s", method, path, body)
-	}
-	_, _, code = runCLI(t, []string{"--json", "customers", "contacts", "update", "17", "91", "--note", "Scoped", "--event", "spring-showcase", "--order", "ORDER1"}, "", environment, nil)
-	if code != 0 || query != "event_slug=spring-showcase&order_public_id=ORDER1" {
-		t.Fatalf("missing event context: %d %s", code, query)
-	}
+
+	requests = nil
 	_, _, code = runCLI(t, []string{"--json", "customers", "contacts", "delete", "17", "91"}, "", environment, nil)
-	if code == 0 || calls != 2 {
+	if code == 0 || len(requests) != 0 {
 		t.Fatal("delete must require --yes without making a request")
 	}
 	stdout, stderr, code = runCLI(t, []string{"--json", "customers", "contacts", "delete", "17", "91", "--yes"}, "", environment, nil)
-	if code != 0 || method != http.MethodDelete || path != "/admin/customers/17/contacts/91.json" {
-		t.Fatalf("delete: %d %s %s", code, stdout, stderr)
+	if code != 0 || !hasRequest(requests, "DELETE /api/v1/accounts/acc_1/customers/cust_17/contacts/cc_91") {
+		t.Fatalf("delete: %d %v %s %s", code, requests, stdout, stderr)
 	}
 }

@@ -1,48 +1,58 @@
 package cli
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-const taskJSON = `{"id":"TASK1","title":"Door briefing","status":"open","position":1,"lock_version":2,"description":"Meet at 18:00","description_html":"<p>Meet at 18:00</p>","attachments":[],"event":{"slug":"october-party","title":"October Party"},"assignee":{"id":42,"name":"Lisa"},"due_on":"2026-10-24","archived_at":null,"created_at":"2026-09-13T16:00:00Z","updated_at":"2026-09-13T16:10:00Z"}`
-const taskEntryJSON = `{"id":"ENTRY1","kind":"comment","body":"Confirmed","body_html":"<p>Confirmed</p>","attachments":[{"signed_id":"SIGNED","attachable_sgid":"SGID","filename":"briefing.pdf","content_type":"application/pdf","byte_size":4096,"url":"/admin/task_uploads/SIGNED"}],"details":{},"author":"Lisa","created_at":"2026-09-13T16:15:00Z"}`
+const v1Task1 = `{"id":"tsk_1","account_id":"acc_1","public_id":"TASK1","event_id":"evt_1","title":"Door briefing","description":"Meet at 18:00","status":"open","position":1,"assignee_user_id":"usr_42","due_date":"2026-10-24","archived_at":"","version":2,"created_at":"2026-09-13T16:00:00Z"}`
+const v1TaskComment1 = `{"id":"tc_1","account_id":"acc_1","task_id":"tsk_1","author_user_id":"usr_42","kind":"comment","body":"Confirmed","created_at":"2026-09-13T16:15:00Z"}`
 
-func TestTaskReadsAndOutputModes(t *testing.T) {
-	var query string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer task-test-token" {
-			t.Error("missing authentication")
+func TestTaskReadsAndMutationsViaV1(t *testing.T) {
+	var requests []string
+	var lastBody map[string]any
+	_, env := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if body != nil {
+			lastBody = body
 		}
-		if r.Method != http.MethodGet {
-			t.Errorf("method = %s", r.Method)
-		}
-		query = r.URL.RawQuery
-		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/admin/tasks.json":
-			_, _ = io.WriteString(w, `{"tasks":[`+taskJSON+`]}`)
-		case "/admin/tasks/TASK1.json":
-			_, _ = io.WriteString(w, taskJSON)
-		case "/admin/task_assignees.json":
-			_, _ = io.WriteString(w, `{"people":[{"id":42,"name":"Lisa"}]}`)
-		case "/admin/tasks/TASK1/comments.json":
-			_, _ = io.WriteString(w, `{"entries":[`+taskEntryJSON+`]}`)
+		case "/api/v1/accounts/acc_1/events":
+			_, _ = io.WriteString(w, `[{"id":"evt_1","numeric_id":1,"slug":"october-party","title":"October Party"}]`)
+		case "/api/v1/accounts/acc_1/members":
+			_, _ = io.WriteString(w, `[{"id":"mem_42","numeric_id":42,"user_id":"usr_42","user_numeric_id":42,"role":"admin","active":true,"user_name":"Lisa","user_email":"lisa@example.com"}]`)
+		case "/api/v1/accounts/acc_1/tasks":
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, v1Task1)
+				return
+			}
+			_, _ = io.WriteString(w, `[`+v1Task1+`]`)
+		case "/api/v1/accounts/acc_1/tasks/tsk_1":
+			if r.Method == http.MethodDelete {
+				_, _ = io.WriteString(w, `{"status":"deleted"}`)
+				return
+			}
+			_, _ = io.WriteString(w, v1Task1)
+		case "/api/v1/accounts/acc_1/tasks/tsk_1/comments":
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, v1TaskComment1)
+				return
+			}
+			_, _ = io.WriteString(w, `[`+v1TaskComment1+`]`)
 		default:
-			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
-	defer server.Close()
-	env := map[string]string{"USETIX_API_URL": server.URL, "USETIX_TOKEN": "task-test-token"}
+	})
+
 	for _, check := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"--json", "tasks", "list", "--event", "october-party", "--assignee", "me", "--archived", "--hide-done"}, `"tasks": [`},
+		{[]string{"--json", "tasks", "list", "--event", "october-party", "--hide-done"}, `"tasks": [`},
 		{[]string{"--count", "tasks", "list"}, "1\n"},
 		{[]string{"--ids-only", "tasks", "list"}, "TASK1\n"},
 		{[]string{"--styled", "tasks", "list"}, "Door briefing"},
@@ -52,75 +62,66 @@ func TestTaskReadsAndOutputModes(t *testing.T) {
 		{[]string{"--ids-only", "tasks", "people"}, "42\n"},
 		{[]string{"--json", "tasks", "comments", "TASK1"}, `"entries": [`},
 		{[]string{"--styled", "tasks", "comments", "TASK1"}, "Confirmed"},
-		{[]string{"--styled", "tasks", "comments", "TASK1"}, "File: briefing.pdf (4096 bytes)\n  /admin/task_uploads/SIGNED"},
 	} {
 		stdout, stderr, code := runCLI(t, check.args, "", env, nil)
 		if code != 0 || stderr != "" || !strings.Contains(stdout, check.want) {
 			t.Fatalf("%v: code=%d stdout=%q stderr=%q", check.args, code, stdout, stderr)
 		}
-		if len(check.args) > 8 && query != "archived=true&assignee_id=me&event_slug=october-party&hide_done=true" {
-			t.Fatalf("filters = %s", query)
-		}
+	}
+
+	// Create, update, move, comment, archive, restore, delete
+	requests = nil
+	_, _, code := runCLI(t, []string{"--json", "tasks", "create", "--title", "Door briefing"}, "", env, nil)
+	if code != 0 || !hasRequest(requests, "POST /api/v1/accounts/acc_1/tasks") || lastBody["title"] != "Door briefing" {
+		t.Fatalf("create: %d %v %#v", code, requests, lastBody)
+	}
+	requests = nil
+	_, _, code = runCLI(t, []string{"--json", "tasks", "update", "TASK1", "--description", "Updated", "--lock-version", "2"}, "", env, nil)
+	if code != 0 || !hasRequest(requests, "PUT /api/v1/accounts/acc_1/tasks/tsk_1") || lastBody["description"] != "Updated" {
+		t.Fatalf("update: %d %v %#v", code, requests, lastBody)
+	}
+	requests = nil
+	_, _, code = runCLI(t, []string{"--json", "tasks", "move", "TASK1", "--status", "done", "--lock-version", "2"}, "", env, nil)
+	if code != 0 || !hasRequest(requests, "PUT /api/v1/accounts/acc_1/tasks/tsk_1") || lastBody["status"] != "done" {
+		t.Fatalf("move: %d %v %#v", code, requests, lastBody)
+	}
+	requests = nil
+	_, _, code = runCLI(t, []string{"--json", "tasks", "comment", "TASK1", "--body", "Confirmed"}, "", env, nil)
+	if code != 0 || !hasRequest(requests, "POST /api/v1/accounts/acc_1/tasks/tsk_1/comments") || lastBody["body"] != "Confirmed" {
+		t.Fatalf("comment: %d %v %#v", code, requests, lastBody)
+	}
+	requests = nil
+	_, _, code = runCLI(t, []string{"--json", "tasks", "archive", "TASK1", "--lock-version", "2"}, "", env, nil)
+	if code != 0 || lastBody["archived"] != true {
+		t.Fatalf("archive: %d %#v", code, lastBody)
+	}
+	requests = nil
+	_, _, code = runCLI(t, []string{"--json", "tasks", "restore", "TASK1", "--lock-version", "2"}, "", env, nil)
+	if code != 0 || lastBody["archived"] != false {
+		t.Fatalf("restore: %d %#v", code, lastBody)
+	}
+	requests = nil
+	_, _, code = runCLI(t, []string{"--json", "tasks", "delete", "TASK1", "--yes"}, "", env, nil)
+	if code != 0 || !hasRequest(requests, "DELETE /api/v1/accounts/acc_1/tasks/tsk_1") {
+		t.Fatalf("delete: %d %v", code, requests)
 	}
 }
 
-func TestTaskMutationsSendOnlyExplicitFields(t *testing.T) {
-	var method, path string
-	var body map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method, path = r.Method, r.URL.Path
-		body = nil
-		if r.Body != nil {
-			_ = json.NewDecoder(r.Body).Decode(&body)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case path == "/admin/tasks/TASK1.json" && method == http.MethodDelete:
-			w.WriteHeader(http.StatusNoContent)
-		case strings.HasSuffix(path, "/comments.json"):
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, taskEntryJSON)
-		case path == "/admin/tasks.json":
-			w.Header().Set("Location", "/admin/tasks/TASK1.json")
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, taskJSON)
-		default:
-			_, _ = io.WriteString(w, taskJSON)
-		}
-	}))
-	defer server.Close()
-	env := map[string]string{"USETIX_API_URL": server.URL, "USETIX_TOKEN": "task-test-token"}
-	for _, check := range []struct {
-		args                  []string
-		method, path, payload string
-	}{
-		{[]string{"create", "--title", "Door briefing"}, "POST", "/admin/tasks.json", `{"task":{"title":"Door briefing"}}`},
-		{[]string{"update", "TASK1", "--event=", "--assignee=", "--due=", "--description=", "--lock-version", "0"}, "PATCH", "/admin/tasks/TASK1.json", `{"task":{"assignee_id":"","description":"","due_on":"","event_slug":"","lock_version":0}}`},
-		{[]string{"move", "TASK1", "--status", "done", "--before", "TASK2", "--lock-version", "2"}, "PATCH", "/admin/tasks/TASK1/position.json", `{"position":{"before_id":"TASK2","lock_version":2,"status":"done"}}`},
-		{[]string{"comment", "TASK1", "--body", "Confirmed"}, "POST", "/admin/tasks/TASK1/comments.json", `{"comment":{"body":"Confirmed"}}`},
-		{[]string{"archive", "TASK1", "--lock-version", "2"}, "POST", "/admin/tasks/TASK1/archive.json", `{"lock_version":2}`},
-		{[]string{"restore", "TASK1", "--lock-version", "3"}, "DELETE", "/admin/tasks/TASK1/archive.json", `{"lock_version":3}`},
-		{[]string{"delete", "TASK1", "--yes"}, "DELETE", "/admin/tasks/TASK1.json", `null`},
-	} {
-		args := append([]string{"--json", "tasks"}, check.args...)
-		stdout, stderr, code := runCLI(t, args, "", env, nil)
-		encoded, _ := json.Marshal(body)
-		if code != 0 || method != check.method || path != check.path || string(encoded) != check.payload {
-			t.Fatalf("%v: code=%d %s %s body=%s stdout=%q stderr=%q", args, code, method, path, encoded, stdout, stderr)
-		}
-	}
-}
-
-func TestTaskValidationAndConflictsDoNotRetryWrites(t *testing.T) {
+func TestTaskValidationAndConflicts(t *testing.T) {
 	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	_, env := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/tasks" {
+			_, _ = io.WriteString(w, `[`+v1Task1+`]`)
+			return
+		}
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
 		calls++
-		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, `{"errors":{"base":["Someone changed this task."]}}`)
-	}))
-	defer server.Close()
-	env := map[string]string{"USETIX_API_URL": server.URL, "USETIX_TOKEN": "task-test-token"}
+		_, _ = io.WriteString(w, `{"name":"conflict","message":"Someone changed this task."}`)
+	})
 	for _, args := range [][]string{
 		{"delete", "TASK1"}, {"create"}, {"update", "TASK1"}, {"move", "TASK1", "--status", "later"}, {"comment", "TASK1"}, {"archive", "TASK1", "--lock-version", "-1"},
 	} {

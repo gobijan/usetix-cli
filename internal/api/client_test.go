@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
+const testV1MeJSON = `{"user":{"id":"usr_1","name":"Owner","email":"owner@example.com"},"accounts":[{"id":"acc_1","slug":"demo","name":"Demo","role":"owner"}],"token_scope":"write","webhook_events":["order.paid"]}`
+
 func TestListEvents(t *testing.T) {
 	t.Helper()
 
+	meCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/admin/events.json" {
-			t.Fatalf("path = %q, want /admin/events.json", request.URL.Path)
-		}
 		if request.Header.Get("Authorization") != "Bearer secret" {
 			t.Fatalf("authorization header was not set")
 		}
@@ -27,13 +27,20 @@ func TestListEvents(t *testing.T) {
 		if request.Header.Get("User-Agent") != "usetix-cli/test" {
 			t.Fatalf("user agent = %q", request.Header.Get("User-Agent"))
 		}
-
 		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte(`{
-			"upcoming_events": [{"id": 1, "slug": "summer", "title": "Summer", "starts_at": "2026-09-01T18:00:00Z", "published": true, "listed": true}],
-			"past_events": [],
-			"stats": {"upcoming_count": 1, "revenue": {"amount": "42.00", "currency": "EUR"}, "tickets_sold": 2}
-		}`))
+		switch request.URL.Path {
+		case "/api/v1/integrations/me":
+			meCalls++
+			_, _ = writer.Write([]byte(testV1MeJSON))
+		case "/api/v1/accounts/acc_1/events":
+			_, _ = writer.Write([]byte(`[{"id":"evt_1","numeric_id":1,"slug":"summer","title":"Summer","starts_at":"2029-09-01T18:00:00Z","published":true,"listed":true,"currency":"EUR"}]`))
+		case "/api/v1/accounts/acc_1/venues":
+			_, _ = writer.Write([]byte(`[]`))
+		case "/api/v1/accounts/acc_1/event-directory":
+			_, _ = writer.Write([]byte(`{"has_events":true,"upcoming_count":1,"tickets_sold":2,"revenue_cents":4200,"currency":"EUR","result_count":1,"page":1,"page_size":25,"events":[]}`))
+		default:
+			t.Fatalf("unexpected path %q", request.URL.Path)
+		}
 	}))
 	defer server.Close()
 
@@ -46,21 +53,34 @@ func TestListEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if meCalls != 1 {
+		t.Fatalf("meCalls = %d, want 1", meCalls)
+	}
 	if len(response.UpcomingEvents) != 1 {
 		t.Fatalf("upcoming events = %d, want 1", len(response.UpcomingEvents))
 	}
 	if response.UpcomingEvents[0].Slug != "summer" {
 		t.Fatalf("slug = %q, want summer", response.UpcomingEvents[0].Slug)
 	}
+	if response.Stats.Revenue.Amount != "42.00" || response.Stats.TicketsSold != 2 {
+		t.Fatalf("stats = %#v", response.Stats)
+	}
 }
 
-func TestListOrdersNormalizesTheFormerUnpaginatedResponse(t *testing.T) {
+func TestListOrdersPaginatesThroughSearchEndpoint(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/admin/orders.json" || request.URL.Query().Get("limit") != "50" {
-			t.Fatalf("request URL = %q", request.URL.String())
-		}
 		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte(`{"orders":[],"stats":{"order_count":12,"revenue":{"amount":"42.00","currency":"EUR"}}}`))
+		switch request.URL.Path {
+		case "/api/v1/integrations/me":
+			_, _ = writer.Write([]byte(testV1MeJSON))
+		case "/api/v1/accounts/acc_1/orders/search":
+			if request.URL.Query().Get("page_size") != "50" {
+				t.Fatalf("request URL = %q", request.URL.String())
+			}
+			_, _ = writer.Write([]byte(`{"orders":[],"totals":{"order_count":12,"ticket_count":12,"net_revenue_cents":4200,"result_count":12,"result_revenue_cents":4200},"any_orders":true,"currency":"EUR","timezone":"Europe/Berlin","page":1,"page_size":50}`))
+		default:
+			t.Fatalf("unexpected path %q", request.URL.Path)
+		}
 	}))
 	defer server.Close()
 
@@ -77,12 +97,13 @@ func TestListOrdersNormalizesTheFormerUnpaginatedResponse(t *testing.T) {
 	}
 }
 
-func TestCheckUsesHead(t *testing.T) {
+func TestCheckUsesIntegrationsMe(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodHead {
-			t.Fatalf("method = %q, want HEAD", request.Method)
+		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/integrations/me" {
+			t.Fatalf("request = %s %s, want GET /api/v1/integrations/me", request.Method, request.URL.Path)
 		}
-		writer.WriteHeader(http.StatusOK)
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(testV1MeJSON))
 	}))
 	defer server.Close()
 
@@ -93,12 +114,42 @@ func TestCheckUsesHead(t *testing.T) {
 	if err := client.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	accID, err := client.AccountID(context.Background())
+	if err != nil || accID != "acc_1" {
+		t.Fatalf("AccountID = %q, %v", accID, err)
+	}
+}
+
+func TestReadOnlyTokenWrite403MapsTo401(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/integrations/me" {
+			_, _ = writer.Write([]byte(strings.Replace(testV1MeJSON, `"token_scope":"write"`, `"token_scope":"read"`, 1)))
+			return
+		}
+		writer.WriteHeader(http.StatusForbidden)
+		_, _ = writer.Write([]byte(`{"name":"forbidden","message":"read-only token cannot perform write operations"}`))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, "secret", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Request(context.Background(), http.MethodPost, "/api/v1/accounts/acc_1/events", map[string]any{"title": "Test"})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("err = %#v, want 401 APIError", err)
+	}
 }
 
 func TestRequestSendsJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodPatch {
-			t.Fatalf("method = %q, want PATCH", request.Method)
+		if request.Method != http.MethodPut {
+			t.Fatalf("method = %q, want PUT", request.Method)
 		}
 		if request.Header.Get("Content-Type") != "application/json" {
 			t.Fatalf("content type = %q", request.Header.Get("Content-Type"))
@@ -112,7 +163,7 @@ func TestRequestSendsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Request(context.Background(), http.MethodPatch, "/admin/events/summer", map[string]any{"listed": true})
+	response, err := client.Request(context.Background(), http.MethodPut, "/api/v1/accounts/acc_1/events/evt_1", map[string]any{"listed": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +186,7 @@ func TestRequestPreservesLargeIntegerIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Request(context.Background(), http.MethodGet, "/admin/events/example", nil)
+	response, err := client.Request(context.Background(), http.MethodGet, "/api/v1/accounts/acc_1/events/evt_1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,9 +197,9 @@ func TestRequestPreservesLargeIntegerIDs(t *testing.T) {
 
 func TestRequestCapturesResponseMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		writer.Header().Set("Location", "/admin/events/summer")
+		writer.Header().Set("Location", "/api/v1/accounts/acc_1/events/evt_1")
 		writer.Header().Set("ETag", `"event-1"`)
-		writer.Header().Set("Link", `</admin/events?cursor=next>; rel="next"`)
+		writer.Header().Set("Link", `</api/v1/accounts/acc_1/events?page=2>; rel="next"`)
 		writer.Header().Set("Content-Type", "application/json")
 		writer.WriteHeader(http.StatusCreated)
 		_, _ = writer.Write([]byte(`{"slug":"summer"}`))
@@ -159,11 +210,11 @@ func TestRequestCapturesResponseMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Request(context.Background(), http.MethodPost, "/admin/events", map[string]any{"title": "Summer"})
+	response, err := client.Request(context.Background(), http.MethodPost, "/api/v1/accounts/acc_1/events", map[string]any{"title": "Summer"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != http.StatusCreated || response.Location != "/admin/events/summer" || response.ETag != `"event-1"` || response.Link == "" {
+	if response.StatusCode != http.StatusCreated || response.Location != "/api/v1/accounts/acc_1/events/evt_1" || response.ETag != `"event-1"` || response.Link == "" {
 		t.Fatalf("response metadata = %#v", response)
 	}
 }
@@ -178,7 +229,7 @@ func TestRequestAcceptsEmptySuccessBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Request(context.Background(), http.MethodGet, "/admin/events.json", nil); err != nil {
+	if _, err := client.Request(context.Background(), http.MethodGet, "/api/v1/integrations/me", nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -225,9 +276,14 @@ func TestAPIErrorCapturesRetryAfter(t *testing.T) {
 	}
 }
 
-func TestAPIErrorFlattensValidationErrors(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+func TestAPIErrorFlattensValidationAndGoaErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(request.URL.Path, "/goa") {
+			writer.WriteHeader(http.StatusBadRequest)
+			_, _ = writer.Write([]byte(`{"name":"invalid_input","message":"title must be 2..160 characters"}`))
+			return
+		}
 		writer.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = writer.Write([]byte(`{"errors":{"title":["can't be blank"],"base":["something failed"]}}`))
 	}))
@@ -237,13 +293,14 @@ func TestAPIErrorFlattensValidationErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.Request(context.Background(), http.MethodPost, "/admin/events", map[string]any{})
+	_, err = client.Request(context.Background(), http.MethodPost, "/api/v1/accounts/acc_1/events", map[string]any{})
 	var apiError *APIError
-	if !errors.As(err, &apiError) {
-		t.Fatalf("error = %T, want *APIError", err)
+	if !errors.As(err, &apiError) || apiError.Error() != "something failed; title: can't be blank" {
+		t.Fatalf("rails error = %v", err)
 	}
-	if apiError.Error() != "something failed; title: can't be blank" {
-		t.Fatalf("message = %q", apiError.Error())
+	_, err = client.Request(context.Background(), http.MethodPost, "/api/v1/accounts/acc_1/events/goa", map[string]any{})
+	if !errors.As(err, &apiError) || apiError.StatusCode != http.StatusBadRequest || apiError.Error() != "title must be 2..160 characters" {
+		t.Fatalf("goa error = %v", err)
 	}
 }
 
@@ -275,7 +332,7 @@ func TestDownloadStreamsRawBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buffer strings.Builder
-	response, written, err := client.Download(context.Background(), http.MethodGet, "/admin/orders.csv", &buffer)
+	response, written, err := client.Download(context.Background(), http.MethodGet, "/api/v1/accounts/acc_1/orders.csv", &buffer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +358,7 @@ func TestResponseOverLimitFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.Request(context.Background(), http.MethodGet, "/admin/events.json", nil)
+	_, err = client.Request(context.Background(), http.MethodGet, "/api/v1/integrations/me", nil)
 	if err == nil || !strings.Contains(err.Error(), "exceeds the 10 MiB limit") {
 		t.Fatalf("error = %v", err)
 	}
@@ -312,7 +369,7 @@ func TestRequestRejectsAbsolutePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.Request(context.Background(), http.MethodGet, "https://example.com/admin/events", nil)
+	_, err = client.Request(context.Background(), http.MethodGet, "https://example.com/api/v1/integrations/me", nil)
 	if err == nil || !strings.Contains(err.Error(), "start with /") {
 		t.Fatalf("error = %v", err)
 	}

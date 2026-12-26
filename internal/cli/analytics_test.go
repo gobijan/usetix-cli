@@ -3,36 +3,33 @@ package cli
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
 func TestAnalyticsCommands(t *testing.T) {
-	var lastMethod, lastPath, lastBody string
-	publicationJSON := `{"id":42,"period":{"preset":"30","start_on":"2026-08-01","end_on":"2026-08-30"},"event":{"title":"Summer","slug":"summer"},"branded":false,"expires_at":"2026-09-06T12:00:00Z","created_at":"2026-08-30T12:00:00Z","public_url":"https://tickets.example/reports/secret","pdf_url":"https://tickets.example/reports/secret.pdf"}`
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		lastMethod = request.Method
-		lastPath = request.URL.Path
-		body, _ := io.ReadAll(request.Body)
-		lastBody = string(body)
-		writer.Header().Set("Content-Type", "application/json")
-		switch {
-		case request.Method == http.MethodGet && request.URL.Path == "/admin/analytics_publications.json":
-			_, _ = writer.Write([]byte(`{"analytics_publications":[` + publicationJSON + `]}`))
-		case request.Method == http.MethodPost && request.URL.Path == "/admin/analytics_publications.json":
-			writer.Header().Set("Location", server.URL+"/admin/analytics_publications/42.json")
-			writer.WriteHeader(http.StatusCreated)
-			_, _ = writer.Write([]byte(publicationJSON))
-		case request.Method == http.MethodDelete && request.URL.Path == "/admin/analytics_publications/42.json":
-			writer.WriteHeader(http.StatusNoContent)
-		default:
-			t.Fatalf("unexpected request %s %s", request.Method, request.URL.Path)
+	var requests []string
+	var lastBody map[string]any
+	pubV1 := `{"id":"pub_42","numeric_id":42,"account_id":"acc_1","event_id":"evt_1","creator_user_id":"usr_1","token":"secret","period":"30","start_on":"2026-08-01","end_on":"2026-08-30","expires_at":"2026-09-06T12:00:00Z","branded":false,"report_url":"https://tickets.example/reports/secret","pdf_url":"https://tickets.example/reports/secret.pdf","created_at":"2026-08-30T12:00:00Z"}`
+	_, environment := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if body != nil {
+			lastBody = body
 		}
-	}))
-	defer server.Close()
-	environment := map[string]string{"USETIX_TOKEN": "token-test", "USETIX_API_URL": server.URL}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/events":
+			_, _ = io.WriteString(w, `[{"id":"evt_1","numeric_id":1,"slug":"summer","title":"Summer"}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/acc_1/analytics/publications":
+			_, _ = io.WriteString(w, `[`+pubV1+`]`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/accounts/acc_1/analytics/publications":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, pubV1)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/accounts/acc_1/analytics/publications/pub_42":
+			_, _ = io.WriteString(w, `{"status":"ok"}`)
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})
 
 	stdout, _, exitCode := runCLI(t, []string{"--styled", "analytics", "shares"}, "", environment, nil)
 	if exitCode != 0 || !strings.Contains(stdout, "Summer") || !strings.Contains(stdout, "/reports/secret") {
@@ -49,14 +46,13 @@ func TestAnalyticsCommands(t *testing.T) {
 		t.Fatalf("count: exit=%d stdout=%q", exitCode, stdout)
 	}
 
+	requests = nil
 	stdout, _, exitCode = runCLI(t, []string{"--json", "analytics", "share", "--period", "custom", "--start-on", "2026-08-01", "--end-on", "2026-08-30", "--event", "summer", "--expires-in", "7", "--branded=false"}, "", environment, nil)
 	if exitCode != 0 || !strings.Contains(stdout, `"public_url": "https://tickets.example/reports/secret"`) {
 		t.Fatalf("create: exit=%d stdout=%q", exitCode, stdout)
 	}
-	for _, expected := range []string{`"period":"custom"`, `"start_on":"2026-08-01"`, `"end_on":"2026-08-30"`, `"event_slug":"summer"`, `"expires_in_days":7`, `"branded":false`} {
-		if !strings.Contains(lastBody, expected) {
-			t.Fatalf("create body missing %q: %s", expected, lastBody)
-		}
+	if lastBody["period"] != "custom" || lastBody["start_on"] != "2026-08-01" || lastBody["end_on"] != "2026-08-30" || lastBody["event_ref"] != "summer" || lastBody["expires_in_days"] != float64(7) || lastBody["branded"] != false {
+		t.Fatalf("create body = %#v", lastBody)
 	}
 
 	stdout, _, exitCode = runCLI(t, []string{"--json", "analytics", "revoke", "42"}, "", environment, nil)
@@ -64,9 +60,10 @@ func TestAnalyticsCommands(t *testing.T) {
 		t.Fatalf("revoke without --yes: exit=%d stdout=%q", exitCode, stdout)
 	}
 
+	requests = nil
 	stdout, _, exitCode = runCLI(t, []string{"--json", "analytics", "revoke", "42", "--yes"}, "", environment, nil)
-	if exitCode != 0 || lastMethod != http.MethodDelete || lastPath != "/admin/analytics_publications/42.json" {
-		t.Fatalf("revoke: exit=%d stdout=%q method=%s path=%s", exitCode, stdout, lastMethod, lastPath)
+	if exitCode != 0 || !hasRequest(requests, "DELETE /api/v1/accounts/acc_1/analytics/publications/pub_42") {
+		t.Fatalf("revoke: exit=%d stdout=%q requests=%v", exitCode, stdout, requests)
 	}
 }
 
