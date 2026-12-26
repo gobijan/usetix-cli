@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"time"
 )
 
 // SalesPointReference names the sales point an allotment, an order, a
@@ -71,22 +70,36 @@ type SalesPointSettlements struct {
 	Settlements []SalesPointSettlement `json:"settlements"`
 }
 
+type v1SalesPointStatement struct {
+	SalesPointID    string `json:"sales_point_id"`
+	PeriodStart     string `json:"period_start"`
+	PeriodEnd       string `json:"period_end"`
+	OrderCount      int32  `json:"order_count"`
+	TicketCount     int32  `json:"ticket_count"`
+	GrossCents      int64  `json:"gross_cents"`
+	RefundedCents   int64  `json:"refunded_cents"`
+	CommissionCents int64  `json:"commission_cents"`
+	NetPayoutCents  int64  `json:"net_payout_cents"`
+	UsetixFeeCents  int64  `json:"usetix_fee_cents"`
+}
+
 type v1SalesPoint struct {
-	ID                 string   `json:"id"`
-	PublicID           string   `json:"public_id"`
-	AccountID          string   `json:"account_id"`
-	Name               string   `json:"name"`
-	CommissionBPS      int32    `json:"commission_bps"`
-	Active             bool     `json:"active"`
-	SellsOpenInventory bool     `json:"sells_open_inventory"`
-	ContactName        string   `json:"contact_name"`
-	Email              string   `json:"email"`
-	Phone              string   `json:"phone"`
-	Note               string   `json:"note"`
-	AllEvents          bool     `json:"all_events"`
-	EventIDs           []string `json:"event_ids"`
-	CreatedAt          string   `json:"created_at"`
-	UpdatedAt          string   `json:"updated_at"`
+	ID                 string                 `json:"id"`
+	PublicID           string                 `json:"public_id"`
+	AccountID          string                 `json:"account_id"`
+	Name               string                 `json:"name"`
+	CommissionBPS      int32                  `json:"commission_bps"`
+	Active             bool                   `json:"active"`
+	SellsOpenInventory bool                   `json:"sells_open_inventory"`
+	ContactName        string                 `json:"contact_name"`
+	Email              string                 `json:"email"`
+	Phone              string                 `json:"phone"`
+	Note               string                 `json:"note"`
+	AllEvents          bool                   `json:"all_events"`
+	EventIDs           []string               `json:"event_ids"`
+	OpenStatement      *v1SalesPointStatement `json:"open_statement"`
+	CreatedAt          string                 `json:"created_at"`
+	UpdatedAt          string                 `json:"updated_at"`
 }
 
 type v1SalesPointSettlement struct {
@@ -97,9 +110,13 @@ type v1SalesPointSettlement struct {
 	PeriodStart     string `json:"period_start"`
 	PeriodEnd       string `json:"period_end"`
 	OrderCount      int32  `json:"order_count"`
+	TicketCount     int32  `json:"ticket_count"`
 	GrossCents      int64  `json:"gross_cents"`
+	RefundedCents   int64  `json:"refunded_cents"`
 	CommissionCents int64  `json:"commission_cents"`
 	NetPayoutCents  int64  `json:"net_payout_cents"`
+	UsetixFeeCents  int64  `json:"usetix_fee_cents"`
+	Note            string `json:"note"`
 	Status          string `json:"status"`
 	ReversedAt      string `json:"reversed_at"`
 	CreatedAt       string `json:"created_at"`
@@ -135,9 +152,11 @@ func mapV1SalesPointSettlement(s v1SalesPointSettlement, currency string) SalesP
 		PeriodStart: s.PeriodStart,
 		PeriodEnd:   s.PeriodEnd,
 		OrderCount:  int(s.OrderCount),
+		TicketCount: int(s.TicketCount),
 		Sales:       formatCents(s.GrossCents, currency),
-		Refunded:    formatCents(0, currency),
+		Refunded:    formatCents(s.RefundedCents, currency),
 		Net:         formatCents(s.NetPayoutCents, currency),
+		Note:        strPtr(s.Note),
 		CreatedAt:   s.CreatedAt,
 	}
 }
@@ -162,6 +181,25 @@ func mapV1SalesPoint(sp v1SalesPoint, eventNumByUUID map[string]int64, currency 
 		openSince = (*settlements)[0].PeriodEnd
 	}
 	zero := formatCents(0, currency)
+	openSales := SalesPointSales{
+		Sales:      zero,
+		Refunded:   zero,
+		Owed:       zero,
+		UsetixFees: zero,
+	}
+	if sp.OpenStatement != nil {
+		if sp.OpenStatement.PeriodStart != "" {
+			openSince = sp.OpenStatement.PeriodStart
+		}
+		openSales = SalesPointSales{
+			OrderCount:  int(sp.OpenStatement.OrderCount),
+			TicketCount: int(sp.OpenStatement.TicketCount),
+			Sales:       formatCents(sp.OpenStatement.GrossCents, currency),
+			Refunded:    formatCents(sp.OpenStatement.RefundedCents, currency),
+			Owed:        formatCents(sp.OpenStatement.GrossCents-sp.OpenStatement.RefundedCents, currency),
+			UsetixFees:  formatCents(sp.OpenStatement.UsetixFeeCents, currency),
+		}
+	}
 	return SalesPoint{
 		ID:                 id,
 		Name:               sp.Name,
@@ -174,13 +212,8 @@ func mapV1SalesPoint(sp v1SalesPoint, eventNumByUUID map[string]int64, currency 
 		SellsOpenInventory: sp.SellsOpenInventory,
 		ArchivedAt:         archivedAt,
 		OpenSince:          openSince,
-		OpenSales: SalesPointSales{
-			Sales:      zero,
-			Refunded:   zero,
-			Owed:       zero,
-			UsetixFees: zero,
-		},
-		Settlements: settlements,
+		OpenSales:          openSales,
+		Settlements:        settlements,
 	}
 }
 
@@ -382,7 +415,7 @@ func (client *Client) InviteSalesPointSeller(ctx context.Context, id, email stri
 	return mapV1Invitation(created.Invitation, nil, &SalesPointReference{ID: pubID, Name: sp.Name}), nil
 }
 
-func (client *Client) SettleSalesPoint(ctx context.Context, id, _ string) (SalesPointSettlement, error) {
+func (client *Client) SettleSalesPoint(ctx context.Context, id, note string) (SalesPointSettlement, error) {
 	accountID, err := client.AccountID(ctx)
 	if err != nil {
 		return SalesPointSettlement{}, err
@@ -391,24 +424,12 @@ func (client *Client) SettleSalesPoint(ctx context.Context, id, _ string) (Sales
 	if err != nil {
 		return SalesPointSettlement{}, err
 	}
-	var existing []v1SalesPointSettlement
-	_ = client.get(ctx, v1AccountPath(accountID, "/sales-points/"+url.PathEscape(sp.ID)+"/settlements"), &existing)
-
-	periodStart := sp.CreatedAt
-	for _, s := range existing {
-		if s.ReversedAt == "" && s.Status != "reversed" && s.PeriodEnd > periodStart {
-			periodStart = s.PeriodEnd
-		}
+	payload := map[string]any{}
+	if note != "" {
+		payload["note"] = note
 	}
-	if periodStart == "" {
-		periodStart = time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
-	}
-	periodEnd := time.Now().UTC().Format(time.RFC3339)
 	var settled v1SalesPointSettlement
-	_, err = client.post(ctx, v1AccountPath(accountID, "/sales-points/"+url.PathEscape(sp.ID)+"/settlements"), map[string]any{
-		"period_start": periodStart,
-		"period_end":   periodEnd,
-	}, &settled)
+	_, err = client.post(ctx, v1AccountPath(accountID, "/sales-points/"+url.PathEscape(sp.ID)+"/settlements"), payload, &settled)
 	if err != nil {
 		return SalesPointSettlement{}, err
 	}
@@ -440,6 +461,14 @@ func (client *Client) RemoveSalesPointSettlement(ctx context.Context, id string,
 	}
 }
 
-func (client *Client) ExportSalesPointSales(_ context.Context, _ string, _ func() (io.Writer, error)) (APIResponse, int64, error) {
-	return APIResponse{}, 0, notMigratedError("sales-points export", "Paket 4 — per-sales-point CSV export")
+func (client *Client) ExportSalesPointSales(ctx context.Context, id string, open func() (io.Writer, error)) (APIResponse, int64, error) {
+	accountID, err := client.AccountID(ctx)
+	if err != nil {
+		return APIResponse{}, 0, err
+	}
+	sp, err := client.findV1SalesPoint(ctx, accountID, id)
+	if err != nil {
+		return APIResponse{}, 0, err
+	}
+	return client.Export(ctx, v1AccountPath(accountID, "/sales-points/"+url.PathEscape(sp.ID)+"/sales.csv"), "text/csv", open)
 }

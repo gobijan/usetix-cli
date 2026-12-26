@@ -33,7 +33,7 @@ There are two coverage levels:
 | Design versions | `design-versions list/show/create/rename/delete/publish`, `free-pages ... --version ID` | `api ... /api/v1/accounts/{account_id}/website/versions...` | Typed; changing a version's look uses `PUT .../versions/{version_id}/look` |
 | Themes | `themes list/show` | `api GET /api/v1/shop-themes...` | Typed; a theme is set up with `design-versions create --theme KEY` |
 | Event FAQs & checkout fields | — | `api ... /api/v1/accounts/{account_id}/events/{event_id}/faqs...`, `.../checkout-fields...` | Direct |
-| Promo codes | `promo-codes list/show/create/update/deactivate/reactivate` | `api ... /api/v1/accounts/{account_id}/promo-codes...` | Typed codes, discounts, limits, and activation; promoter reports (`promoters list`) wait on Paket 11 |
+| Promo codes & promoters | `promo-codes list/show/create/update/deactivate/reactivate`, `promoters list` | `api ... /api/v1/accounts/{account_id}/promo-codes...`, `.../promoters/report` | Typed codes, discounts, limits, activation, promoter assignment, and promoter sales reporting |
 | Promoter programs & guest lists | — | `api ... /api/v1/accounts/{account_id}/promoter-programs...`, `.../promoter-guests...` | Direct |
 | Event communications | — | `api ... /api/v1/accounts/{account_id}/events/{event_id}/communications...` | Direct |
 | Gift vouchers | `vouchers list/report/show/issue/adjust/block/unblock/retry-delivery/import`, `vouchers products list/show/create/update/archive/remove-image`, `vouchers on-site-redemption status/enable/disable` | `api ... /api/v1/accounts/{account_id}/vouchers...`, `.../vouchers/search`, `.../vouchers/lookup`, `.../voucher-templates...`, `.../voucher-imports...`, `.../settings/voucher-on-site` | Typed (`vouchers products remove-image` waits on Paket 1/3) |
@@ -45,7 +45,7 @@ There are two coverage levels:
 | Customers | `customers list/show/update`, `customers contacts list/show/log/update/delete` | `api ... /api/v1/accounts/{account_id}/customers...`, `.../customers/search`, `.../contacts/search` | Typed directory, details, updates, and paginated contact history |
 | Analytics and Live View | `analytics shares/share/revoke` | `api ... /api/v1/accounts/{account_id}/analytics...` | Typed expiring report links; detailed/live reports direct |
 | Webhooks | `webhooks list/show/create/update/activate/delete/events/deliveries/redeliver` | `api ... /api/v1/accounts/{account_id}/webhooks...`, `/api/v1/integrations/sample/{action}` | Typed CRUD, pause/activate, samples, delivery history, and redelivery; raw signed delivery fetch via `usetix api` |
-| Sales points | `sales-points list/show/create/update/archive/invite/settle/settlements/unsettle/export` | `api ... /api/v1/accounts/{account_id}/sales-points...` | Typed (`export` waits on Paket 4) |
+| Sales points | `sales-points list/show/create/update/archive/invite/settle/settlements/unsettle/export` | `api ... /api/v1/accounts/{account_id}/sales-points...`, `.../sales.csv` | Typed (including live open sales, settlement notes, and CSV export) |
 | Team & invitations | `team list/invite/access/deactivate/reactivate`, `team invitations resend/revoke`, `events invite-co-organizer` | `api ... /api/v1/accounts/{account_id}/members...`, `.../invitations...` | Typed (`team invitations resend` waits on Paket 6) |
 | CSV/XLSX/PDF exports | `orders tickets` | `api GET /api/v1/accounts/{account_id}/... --output FILE` | Direct via `--output` with Bearer auth |
 | Scanner | — | `api ... /scanner/...` | Direct |

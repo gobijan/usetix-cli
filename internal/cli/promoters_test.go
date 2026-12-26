@@ -7,11 +7,12 @@ import (
 	"testing"
 )
 
-const v1PromoCode17 = `{"id":"pc_17","numeric_id":17,"account_id":"acc_1","event_id":"","code":"LISA","discount_kind":"percentage_bps","discount_value":0,"min_subtotal_cents":0,"max_redemptions":0,"has_max_redemptions":false,"max_per_customer":null,"has_max_per_customer":false,"redemptions_count":0,"starts_at":"","ends_at":"","active":true,"version":2,"created_at":"2026-09-09T12:00:00Z","updated_at":"2026-09-09T12:00:00Z"}`
+const v1PromoCode17 = `{"id":"pc_17","numeric_id":17,"account_id":"acc_1","event_id":"evt_7","promoter_membership_id":"mb_42","code":"LISA","discount_kind":"percentage_bps","discount_value":0,"min_subtotal_cents":0,"max_redemptions":0,"has_max_redemptions":false,"max_per_customer":null,"has_max_per_customer":false,"redemptions_count":0,"starts_at":"","ends_at":"","active":true,"version":2,"created_at":"2026-09-09T12:00:00Z","updated_at":"2026-09-09T12:00:00Z"}`
 
-func TestPromoCodesViaV1AndPromotersHonestError(t *testing.T) {
+func TestPromoCodesAndPromotersReportViaV1(t *testing.T) {
 	var requests []string
 	var lastBody map[string]any
+	var lastReportQuery string
 	_, env := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
 		requests = append(requests, r.Method+" "+r.URL.Path)
 		if body != nil {
@@ -20,6 +21,15 @@ func TestPromoCodesViaV1AndPromotersHonestError(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/accounts/acc_1/events":
 			_, _ = io.WriteString(w, `[{"id":"evt_7","numeric_id":7,"slug":"friday","title":"Friday"}]`)
+		case "/api/v1/accounts/acc_1/members":
+			if r.URL.Query().Get("removed") == "true" {
+				_, _ = io.WriteString(w, `[]`)
+				return
+			}
+			_, _ = io.WriteString(w, `[{"id":"mb_42","numeric_id":42,"user_numeric_id":99,"account_id":"acc_1","user_id":"usr_99","role":"promoter","active":true,"user_email":"lisa@example.org","user_name":"Lisa","created_at":"2026-09-01T10:00:00Z","administrable":true}]`)
+		case "/api/v1/accounts/acc_1/promoters/report":
+			lastReportQuery = r.URL.RawQuery
+			_, _ = io.WriteString(w, `{"currency":"EUR","period":"month","selected_event_id":"evt_7","events":[],"tickets_sold":12,"net_revenue_cents":36000,"active_promoters":1,"selling_promoters":1,"all_tickets":24,"share_percent":50,"promoters":[{"membership_id":"mb_42","user_id":"usr_99","name":"Lisa","email":"lisa@example.org","role":"promoter","active":true,"rank":1,"tickets_sold":12,"net_revenue_cents":36000,"codes":[{"code_id":"pc_17","code":"LISA","program_id":"","program_name":"","active":true,"removed":false,"program_paused":false,"program_archived":false,"available":true,"redemptions_count":6,"discount_kind":"percentage_bps","discount_value":1000,"share_path":"/s/klangwerk/events/friday?promo=LISA","tickets_sold":12,"net_revenue_cents":36000}]}]}`)
 		case "/api/v1/accounts/acc_1/promo-codes":
 			if r.Method == http.MethodPost {
 				w.WriteHeader(http.StatusCreated)
@@ -39,7 +49,7 @@ func TestPromoCodesViaV1AndPromotersHonestError(t *testing.T) {
 		args     []string
 		contains string
 	}{
-		{[]string{"--json", "promo-codes", "list"}, `"promo_codes"`},
+		{[]string{"--json", "promo-codes", "list"}, `"promoter_membership_id": 42`},
 		{[]string{"--json", "promo-codes", "show", "17"}, `"code": "LISA"`},
 		{[]string{"--count", "promo-codes", "list"}, "1\n"},
 		{[]string{"--ids-only", "promo-codes", "list"}, "17\n"},
@@ -50,17 +60,17 @@ func TestPromoCodesViaV1AndPromotersHonestError(t *testing.T) {
 		}
 	}
 
-	// Create with event
+	// Create with event + promoter assignment
 	requests = nil
-	stdout, stderr, code := runCLI(t, []string{"--json", "promo-codes", "create", "--code", "LISA", "--event", "friday", "--discount-amount", "10"}, "", env, nil)
-	if code != 0 || stderr != "" || !hasRequest(requests, "POST /api/v1/accounts/acc_1/promo-codes") || lastBody["event_id"] != "evt_7" || lastBody["discount_value"] != float64(1000) {
+	stdout, stderr, code := runCLI(t, []string{"--json", "promo-codes", "create", "--code", "LISA", "--event", "friday", "--promoter", "42", "--discount-amount", "10"}, "", env, nil)
+	if code != 0 || stderr != "" || !hasRequest(requests, "POST /api/v1/accounts/acc_1/promo-codes") || lastBody["event_id"] != "evt_7" || lastBody["promoter_membership_id"] != "mb_42" || lastBody["discount_value"] != float64(1000) {
 		t.Fatalf("create: code=%d requests=%v body=%#v stdout=%s stderr=%s", code, requests, lastBody, stdout, stderr)
 	}
 
-	// Update, deactivate, reactivate
+	// Update, clear promoter, deactivate, reactivate
 	requests = nil
-	stdout, _, code = runCLI(t, []string{"--json", "promo-codes", "update", "17", "--discount-amount", "15"}, "", env, nil)
-	if code != 0 || !hasRequest(requests, "PUT /api/v1/accounts/acc_1/promo-codes/pc_17") || lastBody["discount_value"] != float64(1500) || lastBody["version"] != float64(2) {
+	stdout, _, code = runCLI(t, []string{"--json", "promo-codes", "update", "17", "--discount-amount", "15", "--promoter", "0"}, "", env, nil)
+	if code != 0 || !hasRequest(requests, "PUT /api/v1/accounts/acc_1/promo-codes/pc_17") || lastBody["discount_value"] != float64(1500) || lastBody["promoter_membership_id"] != "" || lastBody["version"] != float64(2) {
 		t.Fatalf("update: code=%d requests=%v body=%#v stdout=%s", code, requests, lastBody, stdout)
 	}
 	requests = nil
@@ -74,14 +84,22 @@ func TestPromoCodesViaV1AndPromotersHonestError(t *testing.T) {
 		t.Fatalf("reactivate: code=%d body=%#v", code, lastBody)
 	}
 
-	// Promoters report & --promoter assignment honestly report waiting on Paket 11
-	stdout, _, code = runCLI(t, []string{"--json", "promoters", "list"}, "", env, nil)
-	if code == 0 || !strings.Contains(stdout, "not yet available on /api/v1") {
-		t.Fatalf("promoters list should fail honestly: %d %s", code, stdout)
+	// Promoters report with event & period filters, plus --count and --ids-only
+	requests = nil
+	stdout, stderr, code = runCLI(t, []string{"--json", "promoters", "list", "--event", "friday", "--period", "month"}, "", env, nil)
+	if code != 0 || stderr != "" || !hasRequest(requests, "GET /api/v1/accounts/acc_1/promoters/report") || !strings.Contains(lastReportQuery, "event_id=evt_7") || !strings.Contains(lastReportQuery, "period=month") {
+		t.Fatalf("promoters list: code=%d requests=%v query=%q stdout=%s stderr=%s", code, requests, lastReportQuery, stdout, stderr)
 	}
-	stdout, _, code = runCLI(t, []string{"--json", "promo-codes", "create", "--code", "LISA", "--promoter", "42"}, "", env, nil)
-	if code == 0 || !strings.Contains(stdout, "not yet available on /api/v1") {
-		t.Fatalf("create with --promoter should fail honestly: %d %s", code, stdout)
+	if !strings.Contains(stdout, `"membership_id": 42`) || !strings.Contains(stdout, `"tickets_sold": 12`) || !strings.Contains(stdout, `"amount": "360.00"`) || !strings.Contains(stdout, `/s/klangwerk/events/friday?promo=LISA`) {
+		t.Fatalf("promoters list body: %s", stdout)
+	}
+	stdout, _, code = runCLI(t, []string{"--ids-only", "promoters", "list"}, "", env, nil)
+	if code != 0 || stdout != "42\n" {
+		t.Fatalf("promoters list --ids-only: code=%d stdout=%q", code, stdout)
+	}
+	stdout, _, code = runCLI(t, []string{"--count", "promoters", "list"}, "", env, nil)
+	if code != 0 || stdout != "1\n" {
+		t.Fatalf("promoters list --count: code=%d stdout=%q", code, stdout)
 	}
 }
 

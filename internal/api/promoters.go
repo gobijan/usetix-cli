@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 type PromoCode struct {
@@ -53,28 +54,74 @@ type PromotersResponse struct {
 }
 
 type v1PromoCode struct {
-	ID                string `json:"id"`
-	NumericID         int64  `json:"numeric_id"`
-	AccountID         string `json:"account_id"`
-	EventID           string `json:"event_id"`
-	Code              string `json:"code"`
-	DiscountKind      string `json:"discount_kind"`
-	DiscountValue     int64  `json:"discount_value"`
-	MinSubtotalCents  int64  `json:"min_subtotal_cents"`
-	MaxRedemptions    int32  `json:"max_redemptions"`
-	HasMaxRedemptions bool   `json:"has_max_redemptions"`
-	MaxPerCustomer    *int32 `json:"max_per_customer"`
-	HasMaxPerCustomer bool   `json:"has_max_per_customer"`
-	RedemptionsCount  int32  `json:"redemptions_count"`
-	StartsAt          string `json:"starts_at"`
-	EndsAt            string `json:"ends_at"`
-	Active            bool   `json:"active"`
-	Version           int64  `json:"version"`
-	CreatedAt         string `json:"created_at"`
-	UpdatedAt         string `json:"updated_at"`
+	ID                   string `json:"id"`
+	NumericID            int64  `json:"numeric_id"`
+	AccountID            string `json:"account_id"`
+	EventID              string `json:"event_id"`
+	PromoterMembershipID string `json:"promoter_membership_id"`
+	Code                 string `json:"code"`
+	DiscountKind         string `json:"discount_kind"`
+	DiscountValue        int64  `json:"discount_value"`
+	MinSubtotalCents     int64  `json:"min_subtotal_cents"`
+	MaxRedemptions       int32  `json:"max_redemptions"`
+	HasMaxRedemptions    bool   `json:"has_max_redemptions"`
+	MaxPerCustomer       *int32 `json:"max_per_customer"`
+	HasMaxPerCustomer    bool   `json:"has_max_per_customer"`
+	RedemptionsCount     int32  `json:"redemptions_count"`
+	StartsAt             string `json:"starts_at"`
+	EndsAt               string `json:"ends_at"`
+	Active               bool   `json:"active"`
+	Version              int64  `json:"version"`
+	CreatedAt            string `json:"created_at"`
+	UpdatedAt            string `json:"updated_at"`
 }
 
-func mapV1PromoCode(p v1PromoCode, eventsByID map[string]v1Event, shopBase string) PromoCode {
+type v1PromoterReportCode struct {
+	CodeID           string `json:"code_id"`
+	Code             string `json:"code"`
+	ProgramID        string `json:"program_id"`
+	ProgramName      string `json:"program_name"`
+	Active           bool   `json:"active"`
+	Removed          bool   `json:"removed"`
+	ProgramPaused    bool   `json:"program_paused"`
+	ProgramArchived  bool   `json:"program_archived"`
+	Available        bool   `json:"available"`
+	RedemptionsCount int32  `json:"redemptions_count"`
+	MaxRedemptions   *int32 `json:"max_redemptions"`
+	DiscountKind     string `json:"discount_kind"`
+	DiscountValue    int64  `json:"discount_value"`
+	SharePath        string `json:"share_path"`
+	TicketsSold      int64  `json:"tickets_sold"`
+	NetRevenueCents  int64  `json:"net_revenue_cents"`
+}
+
+type v1PromoterReportMember struct {
+	MembershipID    string                 `json:"membership_id"`
+	UserID          string                 `json:"user_id"`
+	Name            string                 `json:"name"`
+	Email           string                 `json:"email"`
+	Role            string                 `json:"role"`
+	Active          bool                   `json:"active"`
+	Rank            int32                  `json:"rank"`
+	TicketsSold     int64                  `json:"tickets_sold"`
+	NetRevenueCents int64                  `json:"net_revenue_cents"`
+	Codes           []v1PromoterReportCode `json:"codes"`
+}
+
+type v1PromoterReport struct {
+	Currency         string                   `json:"currency"`
+	Period           string                   `json:"period"`
+	SelectedEventID  string                   `json:"selected_event_id"`
+	TicketsSold      int64                    `json:"tickets_sold"`
+	NetRevenueCents  int64                    `json:"net_revenue_cents"`
+	ActivePromoters  int32                    `json:"active_promoters"`
+	SellingPromoters int32                    `json:"selling_promoters"`
+	AllTickets       int64                    `json:"all_tickets"`
+	SharePercent     float64                  `json:"share_percent"`
+	Promoters        []v1PromoterReportMember `json:"promoters"`
+}
+
+func mapV1PromoCode(p v1PromoCode, eventsByID map[string]v1Event, memberNumByID map[string]int64, shopBase string) PromoCode {
 	discountType := "percentage"
 	discountAmount := formatPercentFromBPS(int32(p.DiscountValue))
 	if p.DiscountKind == "fixed_cents" {
@@ -91,6 +138,12 @@ func mapV1PromoCode(p v1PromoCode, eventsByID map[string]v1Event, shopBase strin
 			eventTitle = strPtr(ev.Title)
 		}
 	}
+	var promoterMembershipID *int64
+	if p.PromoterMembershipID != "" {
+		if numID := memberNumByID[p.PromoterMembershipID]; numID > 0 {
+			promoterMembershipID = int64Ptr(numID)
+		}
+	}
 	var usageLimit *int
 	if p.HasMaxRedemptions {
 		usageLimit = intPtr(int(p.MaxRedemptions))
@@ -104,25 +157,152 @@ func mapV1PromoCode(p v1PromoCode, eventsByID map[string]v1Event, shopBase strin
 		shareURL = shopBase + "/promo/" + url.PathEscape(p.Code)
 	}
 	return PromoCode{
-		ID:               p.NumericID,
-		Code:             p.Code,
-		DiscountType:     discountType,
-		DiscountAmount:   discountAmount,
-		EventID:          eventID,
-		EventTitle:       eventTitle,
-		ExpiresAt:        strPtr(p.EndsAt),
-		UsageLimit:       usageLimit,
-		MaxPerCustomer:   maxPerCustomer,
-		RedemptionsCount: int(p.RedemptionsCount),
-		Active:           p.Active,
-		ShareURL:         shareURL,
-		CreatedAt:        p.CreatedAt,
-		UpdatedAt:        p.UpdatedAt,
+		ID:                   p.NumericID,
+		Code:                 p.Code,
+		DiscountType:         discountType,
+		DiscountAmount:       discountAmount,
+		EventID:              eventID,
+		EventTitle:           eventTitle,
+		ExpiresAt:            strPtr(p.EndsAt),
+		UsageLimit:           usageLimit,
+		MaxPerCustomer:       maxPerCustomer,
+		RedemptionsCount:     int(p.RedemptionsCount),
+		Active:               p.Active,
+		PromoterMembershipID: promoterMembershipID,
+		ShareURL:             shareURL,
+		CreatedAt:            p.CreatedAt,
+		UpdatedAt:            p.UpdatedAt,
 	}
 }
 
-func (client *Client) ListPromoters(_ context.Context, _ int64, _ string) (PromotersResponse, error) {
-	return PromotersResponse{}, notMigratedError("promoters list", "Paket 11 / Gap 85 — promoter sales reporting")
+func (client *Client) memberNumericIDMap(ctx context.Context, accountID string) map[string]int64 {
+	out := map[string]int64{}
+	for _, removed := range []bool{false, true} {
+		if rows, err := client.listV1Members(ctx, accountID, removed); err == nil {
+			for _, m := range rows {
+				if m.NumericID > 0 {
+					out[m.ID] = m.NumericID
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (client *Client) resolveMemberByNumericID(ctx context.Context, accountID string, numericID int64) (v1Member, error) {
+	for _, removed := range []bool{false, true} {
+		rows, err := client.listV1Members(ctx, accountID, removed)
+		if err != nil {
+			if !removed {
+				return v1Member{}, err
+			}
+			continue
+		}
+		for _, m := range rows {
+			if m.NumericID == numericID {
+				return m, nil
+			}
+		}
+	}
+	return v1Member{}, &APIError{
+		StatusCode: http.StatusNotFound,
+		Message:    fmt.Sprintf("member %d not found", numericID),
+	}
+}
+
+func (client *Client) absolutePromoterShareURL(sharePath, slug, code string) string {
+	trimmed := strings.TrimSpace(sharePath)
+	if trimmed != "" {
+		if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+			return trimmed
+		}
+		if client.baseURL != nil {
+			return strings.TrimRight(client.baseURL.String(), "/") + trimmed
+		}
+		return trimmed
+	}
+	shopBase := client.shopBaseURL(slug)
+	if shopBase != "" && code != "" {
+		return shopBase + "?promo=" + url.QueryEscape(code)
+	}
+	return ""
+}
+
+func (client *Client) ListPromoters(ctx context.Context, eventID int64, period string) (PromotersResponse, error) {
+	info, err := client.accountInfo(ctx)
+	if err != nil {
+		return PromotersResponse{}, err
+	}
+	q := url.Values{}
+	if period != "" {
+		q.Set("period", period)
+	}
+	if eventID > 0 {
+		ev, err := client.resolveEventByNumericID(ctx, info.ID, eventID)
+		if err != nil {
+			return PromotersResponse{}, err
+		}
+		q.Set("event_id", ev.ID)
+	}
+	path := v1AccountPath(info.ID, "/promoters/report")
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var rep v1PromoterReport
+	if err := client.get(ctx, path, &rep); err != nil {
+		return PromotersResponse{}, err
+	}
+	currency := rep.Currency
+	if currency == "" {
+		currency = client.accountCurrency(ctx)
+	}
+	memberNumByID := client.memberNumericIDMap(ctx, info.ID)
+	eventNumByID := client.eventNumericIDMap(ctx, info.ID)
+	promoByID := map[string]v1PromoCode{}
+	if codes, cErr := client.listV1PromoCodes(ctx, info.ID); cErr == nil {
+		for _, c := range codes {
+			promoByID[c.ID] = c
+		}
+	}
+
+	out := make([]Promoter, 0, len(rep.Promoters))
+	for _, m := range rep.Promoters {
+		state := "deactivated"
+		if m.Active {
+			state = "active"
+		}
+		codes := make([]PromoterCode, 0, len(m.Codes))
+		for _, c := range m.Codes {
+			var codeID int64
+			var codeEventID *int64
+			if pc, ok := promoByID[c.CodeID]; ok {
+				codeID = pc.NumericID
+				if pc.EventID != "" {
+					if numEv := eventNumByID[pc.EventID]; numEv > 0 {
+						codeEventID = int64Ptr(numEv)
+					}
+				}
+			}
+			codes = append(codes, PromoterCode{
+				ID:          codeID,
+				Code:        c.Code,
+				EventID:     codeEventID,
+				ShareURL:    client.absolutePromoterShareURL(c.SharePath, info.Slug, c.Code),
+				TicketsSold: int(c.TicketsSold),
+				Revenue:     formatCents(c.NetRevenueCents, currency),
+			})
+		}
+		out = append(out, Promoter{
+			MembershipID: memberNumByID[m.MembershipID],
+			Name:         m.Name,
+			Email:        m.Email,
+			State:        state,
+			TicketsSold:  int(m.TicketsSold),
+			Revenue:      formatCents(m.NetRevenueCents, currency),
+			PromoCodes:   codes,
+		})
+	}
+	return PromotersResponse{Promoters: out}, nil
 }
 
 func (client *Client) listV1PromoCodes(ctx context.Context, accountID string) ([]v1PromoCode, error) {
@@ -148,10 +328,11 @@ func (client *Client) ListPromoCodes(ctx context.Context) (PromoCodesResponse, e
 			eventsByID[ev.ID] = ev
 		}
 	}
+	memberNumByID := client.memberNumericIDMap(ctx, info.ID)
 	shopBase := client.shopBaseURL(info.Slug)
 	out := make([]PromoCode, 0, len(rows))
 	for _, p := range rows {
-		out = append(out, mapV1PromoCode(p, eventsByID, shopBase))
+		out = append(out, mapV1PromoCode(p, eventsByID, memberNumByID, shopBase))
 	}
 	return PromoCodesResponse{PromoCodes: out}, nil
 }
@@ -173,7 +354,11 @@ func (client *Client) GetPromoCode(ctx context.Context, id int64) (PromoCode, er
 					eventsByID[ev.ID] = ev
 				}
 			}
-			return mapV1PromoCode(p, eventsByID, client.shopBaseURL(info.Slug)), nil
+			var memberNumByID map[string]int64
+			if p.PromoterMembershipID != "" {
+				memberNumByID = client.memberNumericIDMap(ctx, info.ID)
+			}
+			return mapV1PromoCode(p, eventsByID, memberNumByID, client.shopBaseURL(info.Slug)), nil
 		}
 	}
 	return PromoCode{}, &APIError{
@@ -183,10 +368,6 @@ func (client *Client) GetPromoCode(ctx context.Context, id int64) (PromoCode, er
 }
 
 func (client *Client) buildPromoCodePayload(ctx context.Context, accountID string, attributes map[string]any, existing *v1PromoCode) (map[string]any, error) {
-	if rawPromoter, present := attributes["promoter_membership_id"]; present && rawPromoter != nil {
-		return nil, notMigratedError("promo-codes --promoter", "Paket 11 / Gap 85 — promoter code assignment")
-	}
-
 	payload := map[string]any{}
 	discountKind := "percentage_bps"
 	var discountValue int64
@@ -194,6 +375,7 @@ func (client *Client) buildPromoCodePayload(ctx context.Context, accountID strin
 		payload["version"] = existing.Version
 		payload["code"] = existing.Code
 		payload["event_id"] = existing.EventID
+		payload["promoter_membership_id"] = existing.PromoterMembershipID
 		payload["min_subtotal_cents"] = existing.MinSubtotalCents
 		payload["starts_at"] = existing.StartsAt
 		payload["ends_at"] = existing.EndsAt
@@ -208,6 +390,20 @@ func (client *Client) buildPromoCodePayload(ctx context.Context, accountID strin
 		}
 	} else {
 		payload["active"] = true
+	}
+
+	if rawPromoter, present := attributes["promoter_membership_id"]; present {
+		if rawPromoter == nil {
+			payload["promoter_membership_id"] = ""
+		} else if mid, ok := toInt64Attr(rawPromoter); ok && mid > 0 {
+			mb, err := client.resolveMemberByNumericID(ctx, accountID, mid)
+			if err != nil {
+				return nil, err
+			}
+			payload["promoter_membership_id"] = mb.ID
+		} else if s, ok := rawPromoter.(string); ok {
+			payload["promoter_membership_id"] = s
+		}
 	}
 
 	if v, ok := attributes["code"].(string); ok {
@@ -298,8 +494,12 @@ func (client *Client) CreatePromoCode(ctx context.Context, attributes map[string
 			}
 		}
 	}
+	var memberNumByID map[string]int64
+	if created.PromoterMembershipID != "" {
+		memberNumByID = client.memberNumericIDMap(ctx, info.ID)
+	}
 	location := v1AccountPath(info.ID, "/promo-codes/"+url.PathEscape(created.ID))
-	return mapV1PromoCode(created, eventsByID, client.shopBaseURL(info.Slug)), location, nil
+	return mapV1PromoCode(created, eventsByID, memberNumByID, client.shopBaseURL(info.Slug)), location, nil
 }
 
 func (client *Client) UpdatePromoCode(ctx context.Context, id int64, attributes map[string]any) (PromoCode, error) {
@@ -340,5 +540,9 @@ func (client *Client) UpdatePromoCode(ctx context.Context, id int64, attributes 
 			}
 		}
 	}
-	return mapV1PromoCode(updated, eventsByID, client.shopBaseURL(info.Slug)), nil
+	var memberNumByID map[string]int64
+	if updated.PromoterMembershipID != "" {
+		memberNumByID = client.memberNumericIDMap(ctx, info.ID)
+	}
+	return mapV1PromoCode(updated, eventsByID, memberNumByID, client.shopBaseURL(info.Slug)), nil
 }
