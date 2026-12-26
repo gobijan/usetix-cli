@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,6 +24,9 @@ type Client struct {
 	token      string
 	httpClient *http.Client
 	userAgent  string
+
+	mu      sync.Mutex
+	account *accountInfo
 }
 
 type Option func(*Client)
@@ -64,6 +68,8 @@ func New(baseURL, token, version string, options ...Option) (*Client, error) {
 
 type APIError struct {
 	StatusCode int
+	Name       string
+	Message    string
 	Body       string
 	Errors     map[string][]string
 	RetryAfter int
@@ -81,6 +87,9 @@ type APIResponse struct {
 func (err *APIError) Error() string {
 	if message := err.validationMessage(); message != "" {
 		return message
+	}
+	if err.Message != "" {
+		return err.Message
 	}
 	if err.Body == "" {
 		return fmt.Sprintf("Usetix API returned %s", http.StatusText(err.StatusCode))
@@ -113,8 +122,16 @@ func (err *APIError) validationMessage() string {
 }
 
 func (client *Client) Check(ctx context.Context) error {
-	_, err := client.do(ctx, http.MethodHead, "/admin/events.json", nil, nil)
+	_, err := client.accountInfo(ctx)
 	return err
+}
+
+func (client *Client) AccountID(ctx context.Context) (string, error) {
+	info, err := client.accountInfo(ctx)
+	if err != nil {
+		return "", err
+	}
+	return info.ID, nil
 }
 
 func (client *Client) Request(ctx context.Context, method, path string, body any) (APIResponse, error) {
@@ -130,7 +147,7 @@ func (client *Client) Request(ctx context.Context, method, path string, body any
 // Download streams a response body to destination without JSON decoding,
 // for CSV, XLSX, PDF, and other non-JSON exports.
 func (client *Client) Download(ctx context.Context, method, path string, destination io.Writer) (APIResponse, int64, error) {
-	request, err := client.newRequest(ctx, method, path, nil)
+	request, err := client.newRequest(ctx, method, path, nil, nil)
 	if err != nil {
 		return APIResponse{}, 0, err
 	}
@@ -143,7 +160,7 @@ func (client *Client) Download(ctx context.Context, method, path string, destina
 	defer response.Body.Close()
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return APIResponse{}, 0, readAPIError(response)
+		return APIResponse{}, 0, client.translateAPIError(method, readAPIError(response))
 	}
 
 	written, err := io.Copy(destination, response.Body)
@@ -178,7 +195,7 @@ func (err *UnexpectedContentError) Error() string {
 // asks for mediaType and refuses any other answer before open is called, so
 // a page the server turned the request away to never ends up in the file.
 func (client *Client) Export(ctx context.Context, path, mediaType string, open func() (io.Writer, error)) (APIResponse, int64, error) {
-	request, err := client.newRequest(ctx, http.MethodGet, path, nil)
+	request, err := client.newRequest(ctx, http.MethodGet, path, nil, nil)
 	if err != nil {
 		return APIResponse{}, 0, err
 	}
@@ -191,7 +208,7 @@ func (client *Client) Export(ctx context.Context, path, mediaType string, open f
 	defer response.Body.Close()
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return APIResponse{}, 0, readAPIError(response)
+		return APIResponse{}, 0, client.translateAPIError(http.MethodGet, readAPIError(response))
 	}
 	if got, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); got != mediaType {
 		unexpected := &UnexpectedContentError{Want: mediaType, Got: got}
@@ -221,6 +238,35 @@ func (client *Client) post(ctx context.Context, path string, body, destination a
 	return client.do(ctx, http.MethodPost, path, body, destination)
 }
 
+func (client *Client) postWithHeaders(ctx context.Context, path string, headers map[string]string, body, destination any) (APIResponse, error) {
+	return client.doWithHeaders(ctx, http.MethodPost, path, headers, body, destination)
+}
+
+func (client *Client) postRaw(ctx context.Context, path string, contentType string, headers map[string]string, rawBody []byte, destination any) (APIResponse, error) {
+	endpoint, err := client.endpoint(path)
+	if err != nil {
+		return APIResponse{}, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(rawBody))
+	if err != nil {
+		return APIResponse{}, fmt.Errorf("create API request: %w", err)
+	}
+	request.Header.Set("Accept", "application/json")
+	if client.token != "" {
+		request.Header.Set("Authorization", "Bearer "+client.token)
+	}
+	request.Header.Set("User-Agent", client.userAgent)
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+	for k, v := range headers {
+		if v != "" {
+			request.Header.Set(k, v)
+		}
+	}
+	return client.executeRequest(request, http.MethodPost, destination)
+}
+
 func (client *Client) patch(ctx context.Context, path string, body, destination any) error {
 	_, err := client.do(ctx, http.MethodPatch, path, body, destination)
 	return err
@@ -237,11 +283,18 @@ func (client *Client) delete(ctx context.Context, path string, destination any) 
 }
 
 func (client *Client) do(ctx context.Context, method, path string, body, destination any) (APIResponse, error) {
-	request, err := client.newRequest(ctx, method, path, body)
+	return client.doWithHeaders(ctx, method, path, nil, body, destination)
+}
+
+func (client *Client) doWithHeaders(ctx context.Context, method, path string, headers map[string]string, body, destination any) (APIResponse, error) {
+	request, err := client.newRequest(ctx, method, path, headers, body)
 	if err != nil {
 		return APIResponse{}, err
 	}
+	return client.executeRequest(request, method, destination)
+}
 
+func (client *Client) executeRequest(request *http.Request, method string, destination any) (APIResponse, error) {
 	response, err := client.httpClient.Do(request)
 	if err != nil {
 		return APIResponse{}, fmt.Errorf("request Usetix API: %w", err)
@@ -249,7 +302,7 @@ func (client *Client) do(ctx context.Context, method, path string, body, destina
 	defer response.Body.Close()
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return APIResponse{}, readAPIError(response)
+		return APIResponse{}, client.translateAPIError(method, readAPIError(response))
 	}
 
 	result := apiResponseFrom(response)
@@ -276,7 +329,7 @@ func (client *Client) do(ctx context.Context, method, path string, body, destina
 	return result, nil
 }
 
-func (client *Client) newRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
+func (client *Client) newRequest(ctx context.Context, method, path string, headers map[string]string, body any) (*http.Request, error) {
 	endpoint, err := client.endpoint(path)
 	if err != nil {
 		return nil, err
@@ -303,6 +356,11 @@ func (client *Client) newRequest(ctx context.Context, method, path string, body 
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	for k, v := range headers {
+		if v != "" {
+			request.Header.Set(k, v)
+		}
+	}
 	return request, nil
 }
 
@@ -320,6 +378,24 @@ func (client *Client) endpoint(path string) (*url.URL, error) {
 	return client.baseURL.ResolveReference(reference), nil
 }
 
+func (client *Client) translateAPIError(method string, apiError *APIError) *APIError {
+	if apiError == nil {
+		return nil
+	}
+	if apiError.StatusCode == http.StatusForbidden && method != http.MethodGet && method != http.MethodHead {
+		if client.isReadOnlyToken() || strings.Contains(strings.ToLower(apiError.Message), "write scope") || strings.Contains(strings.ToLower(apiError.Message), "read-only") {
+			apiError.StatusCode = http.StatusUnauthorized
+		}
+	}
+	return apiError
+}
+
+func (client *Client) isReadOnlyToken() bool {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return client.account != nil && strings.EqualFold(client.account.TokenScope, "read")
+}
+
 func readAPIError(response *http.Response) *APIError {
 	body, _ := io.ReadAll(io.LimitReader(response.Body, maxResponseSize))
 	apiError := &APIError{
@@ -327,11 +403,25 @@ func readAPIError(response *http.Response) *APIError {
 		Body:       strings.TrimSpace(string(body)),
 		RetryAfter: retryAfterSeconds(response.Header.Get("Retry-After")),
 	}
-	var validation struct {
-		Errors map[string][]string `json:"errors"`
+	var payload struct {
+		Errors  map[string][]string `json:"errors"`
+		Error   string              `json:"error"`
+		Name    string              `json:"name"`
+		Message string              `json:"message"`
 	}
-	if err := json.Unmarshal(body, &validation); err == nil && len(validation.Errors) > 0 {
-		apiError.Errors = validation.Errors
+	if err := json.Unmarshal(body, &payload); err == nil {
+		if len(payload.Errors) > 0 {
+			apiError.Errors = payload.Errors
+		}
+		if payload.Name != "" {
+			apiError.Name = payload.Name
+		}
+		switch {
+		case payload.Message != "":
+			apiError.Message = payload.Message
+		case payload.Error != "":
+			apiError.Message = payload.Error
+		}
 	}
 	return apiError
 }

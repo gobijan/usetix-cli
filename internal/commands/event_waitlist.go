@@ -71,8 +71,8 @@ func newEventWaitlistEntries(runtime *appctx.Runtime) *cobra.Command {
 		Long: `List queue-ordered waitlist entries, 100 per page.
 
 Filter with --filter waiting, unconfirmed, or notified. Use --page CURSOR to
-continue or --all to fetch every page. For CSV export, use:
-  usetix api GET /admin/events/SLUG/waitlist/entries.csv --output waitlist.csv`,
+continue or --all to fetch every page. For raw JSON via the API command, use:
+  usetix api GET /api/v1/accounts/{account_id}/events/EVENT_ID/waitlist`,
 		Example: `  usetix events waitlist entries spring-showcase
   usetix events waitlist entries spring-showcase --filter waiting --all`,
 		Args: cobra.ExactArgs(1),

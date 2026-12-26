@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 
@@ -25,7 +26,8 @@ func NewAPI(runtime *appctx.Runtime) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "api METHOD PATH",
 		Short: "Call any Usetix JSON API endpoint",
-		Long: "Call an existing Usetix JSON endpoint directly. PATH must begin with a slash.\n" +
+		Long: "Call an existing Usetix /api/v1 JSON endpoint directly. PATH must begin with a slash.\n" +
+			"Use {account_id} in PATH to fill in the authenticated token's account automatically.\n" +
 			"Use --output to download non-JSON responses such as CSV, XLSX, or PDF exports.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -36,8 +38,12 @@ func NewAPI(runtime *appctx.Runtime) *cobra.Command {
 			if method == "DELETE" && !yes {
 				return output.ErrUsageHint("DELETE requires explicit confirmation", "Re-run with --yes")
 			}
-			if !strings.HasPrefix(args[1], "/") {
+			path := args[1]
+			if !strings.HasPrefix(path, "/") {
 				return output.ErrUsage("API path must begin with /")
+			}
+			if err := rejectLegacyAdminPath(path); err != nil {
+				return err
 			}
 			if outputPath != "" && data != "" {
 				return output.ErrUsage("--output cannot be combined with --data")
@@ -49,6 +55,9 @@ func NewAPI(runtime *appctx.Runtime) *cobra.Command {
 			}
 			var client *api.Client
 			if noAuth {
+				if strings.Contains(path, "{account_id}") {
+					return output.ErrUsage("{account_id} cannot be substituted with --no-auth")
+				}
 				target, resolveErr := runtime.ResolveTarget()
 				if resolveErr != nil {
 					return resolveErr
@@ -60,10 +69,17 @@ func NewAPI(runtime *appctx.Runtime) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputPath != "" {
-				return downloadResponse(runtime, command, client, method, args[1], outputPath)
+			if strings.Contains(path, "{account_id}") {
+				accountID, accErr := client.AccountID(command.Context())
+				if accErr != nil {
+					return NormalizeError(accErr)
+				}
+				path = strings.ReplaceAll(path, "{account_id}", url.PathEscape(accountID))
 			}
-			response, err := client.Request(command.Context(), method, args[1], body)
+			if outputPath != "" {
+				return downloadResponse(runtime, command, client, method, path, outputPath)
+			}
+			response, err := client.Request(command.Context(), method, path, body)
 			if err != nil {
 				return NormalizeError(err)
 			}
@@ -85,6 +101,110 @@ func NewAPI(runtime *appctx.Runtime) *cobra.Command {
 	command.Flags().StringVarP(&outputPath, "output", "o", "", "write the raw response to a file, or - for stdout")
 	command.Flags().BoolVar(&yes, "yes", false, "confirm a destructive DELETE request")
 	return command
+}
+
+func rejectLegacyAdminPath(rawPath string) error {
+	cleanPath := rawPath
+	if idx := strings.IndexByte(cleanPath, '?'); idx >= 0 {
+		cleanPath = cleanPath[:idx]
+	}
+	if cleanPath != "/admin" && !strings.HasPrefix(cleanPath, "/admin/") {
+		return nil
+	}
+	if suggestion := suggestV1Path(cleanPath); suggestion != "" {
+		return output.ErrUsageHint(
+			fmt.Sprintf("legacy %s endpoints are no longer supported", cleanPath),
+			fmt.Sprintf("Use %s instead (see the /api/v1 migration guide).", suggestion),
+		)
+	}
+	return output.ErrUsageHint(
+		fmt.Sprintf("legacy %s endpoints are no longer supported", cleanPath),
+		"Use /api/v1/accounts/{account_id}/... instead (see the /api/v1 migration guide).",
+	)
+}
+
+func suggestV1Path(cleanPath string) string {
+	trimmed := strings.TrimSuffix(cleanPath, ".json")
+	switch {
+	case trimmed == "/admin/identity":
+		return "/api/v1/integrations/me"
+	case trimmed == "/admin/events":
+		return "/api/v1/accounts/{account_id}/events"
+	case trimmed == "/admin/orders":
+		return "/api/v1/accounts/{account_id}/orders/search"
+	case trimmed == "/admin/orders.csv":
+		return "/api/v1/accounts/{account_id}/exports/orders"
+	case trimmed == "/admin/customers":
+		return "/api/v1/accounts/{account_id}/customers/search"
+	case trimmed == "/admin/customers.csv":
+		return "/api/v1/accounts/{account_id}/exports/customers"
+	case trimmed == "/admin/promo_codes":
+		return "/api/v1/accounts/{account_id}/promo-codes"
+	case trimmed == "/admin/voucher_products":
+		return "/api/v1/accounts/{account_id}/voucher-templates"
+	case trimmed == "/admin/vouchers":
+		return "/api/v1/accounts/{account_id}/vouchers/search"
+	case trimmed == "/admin/voucher_lookup":
+		return "/api/v1/accounts/{account_id}/vouchers/lookup"
+	case trimmed == "/admin/voucher_imports":
+		return "/api/v1/accounts/{account_id}/voucher-imports/upload"
+	case trimmed == "/admin/voucher_on_site_redemption":
+		return "/api/v1/accounts/{account_id}/settings/voucher-on-site"
+	case trimmed == "/admin/webhooks":
+		return "/api/v1/accounts/{account_id}/webhooks"
+	case trimmed == "/admin/webhook_events":
+		return "/api/v1/integrations/sample/{event_action}"
+	case trimmed == "/admin/analytics_publications":
+		return "/api/v1/accounts/{account_id}/analytics/publications"
+	case trimmed == "/admin/venues":
+		return "/api/v1/accounts/{account_id}/venues"
+	case trimmed == "/admin/sales_points":
+		return "/api/v1/accounts/{account_id}/sales-points"
+	case trimmed == "/admin/memberships":
+		return "/api/v1/accounts/{account_id}/members"
+	case trimmed == "/admin/invitations":
+		return "/api/v1/accounts/{account_id}/invitations"
+	case trimmed == "/admin/tasks":
+		return "/api/v1/accounts/{account_id}/tasks"
+	case trimmed == "/admin/account_settings/look":
+		return "/api/v1/accounts/{account_id}/look/v2"
+	case trimmed == "/admin/account_settings/ticket_upgrade_activation":
+		return "/api/v1/accounts/{account_id}/ticket-upgrades/activate"
+	case trimmed == "/admin/website/pages":
+		return "/api/v1/accounts/{account_id}/pages"
+	case trimmed == "/admin/website/versions":
+		return "/api/v1/accounts/{account_id}/website/versions"
+	case trimmed == "/admin/website/themes":
+		return "/api/v1/shop-themes"
+	case strings.HasPrefix(trimmed, "/admin/website/free_pages"):
+		return "/api/v1/accounts/{account_id}/website/free-pages"
+	case strings.HasPrefix(trimmed, "/admin/orders/") && strings.HasSuffix(trimmed, "/tickets.pdf"):
+		return "/api/v1/accounts/{account_id}/orders/{order_id}/tickets.pdf"
+	case strings.HasPrefix(trimmed, "/admin/orders/"):
+		return "/api/v1/accounts/{account_id}/orders/{order_id}"
+	case strings.HasPrefix(trimmed, "/admin/events/") && strings.HasSuffix(trimmed, "/arrivals"):
+		return "/api/v1/accounts/{account_id}/events/{event_id}/arrivals"
+	case strings.HasPrefix(trimmed, "/admin/events/") && strings.HasSuffix(trimmed, "/open_answers"):
+		return "/api/v1/accounts/{account_id}/events/{event_id}/open-answers"
+	case strings.HasPrefix(trimmed, "/admin/events/") && strings.HasSuffix(trimmed, "/waitlist"):
+		return "/api/v1/accounts/{account_id}/events/{event_id}/waitlist"
+	case strings.HasPrefix(trimmed, "/admin/events/") && strings.HasSuffix(trimmed, "/occupancy"):
+		return "/api/v1/accounts/{account_id}/events/{event_id}/seatmap"
+	case strings.HasPrefix(trimmed, "/admin/events/") && strings.HasSuffix(trimmed, "/holds"):
+		return "/api/v1/accounts/{account_id}/events/{event_id}/holds"
+	case strings.HasPrefix(trimmed, "/admin/events/") && strings.HasSuffix(trimmed, "/bookings"):
+		return "/api/v1/accounts/{account_id}/box-office/orders"
+	case strings.HasPrefix(trimmed, "/admin/events/") && strings.HasSuffix(trimmed, "/tickets"):
+		return "/api/v1/accounts/{account_id}/events/{event_id}/tickets"
+	case strings.HasPrefix(trimmed, "/admin/events/"):
+		return "/api/v1/accounts/{account_id}/events/{event_id}"
+	case strings.HasPrefix(trimmed, "/admin/customers/"):
+		return "/api/v1/accounts/{account_id}/customers/{customer_id}"
+	case strings.HasPrefix(trimmed, "/admin/webhooks/"):
+		return "/api/v1/accounts/{account_id}/webhooks/{webhook_id}"
+	default:
+		return ""
+	}
 }
 
 func downloadResponse(runtime *appctx.Runtime, command *cobra.Command, client *api.Client, method, path, outputPath string) error {

@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 type OpenAnswersQuery struct {
@@ -65,7 +68,49 @@ type OpenAnswersResponse struct {
 	Groups     []OpenAnswersGroup `json:"groups"`
 }
 
+type v1EventOpenAnswers struct {
+	BuyerCount    int32 `json:"buyer_count"`
+	AnswerCount   int32 `json:"answer_count"`
+	FilteredCount int32 `json:"filtered_count"`
+	Page          int32 `json:"page"`
+	PageCount     int32 `json:"page_count"`
+	Counts        struct {
+		All         int32 `json:"all"`
+		Uncontacted int32 `json:"uncontacted"`
+		Contacted   int32 `json:"contacted"`
+		Locked      int32 `json:"locked"`
+	} `json:"counts"`
+	Groups []struct {
+		OrderID       string `json:"order_id"`
+		OrderPublicID string `json:"order_public_id"`
+		DisplayNumber string `json:"display_number"`
+		BuyerEmail    string `json:"buyer_email"`
+		BuyerName     string `json:"buyer_name"`
+		Locked        bool   `json:"locked"`
+		FullyLocked   bool   `json:"fully_locked"`
+		Contacted     bool   `json:"contacted"`
+		LastContactAt string `json:"last_contact_at"`
+		MissingFields []struct {
+			FieldKey     string `json:"field_key"`
+			FieldLabel   string `json:"field_label"`
+			Scope        string `json:"scope"`
+			AdmissionID  string `json:"admission_id"`
+			AttendeeName string `json:"attendee_name"`
+			Locked       bool   `json:"locked"`
+			Deadline     string `json:"deadline"`
+		} `json:"missing_fields"`
+	} `json:"groups"`
+}
+
 func (client *Client) ListOpenAnswers(ctx context.Context, slug string, query OpenAnswersQuery) (OpenAnswersResponse, error) {
+	accountID, err := client.AccountID(ctx)
+	if err != nil {
+		return OpenAnswersResponse{}, err
+	}
+	ev, err := client.resolveEvent(ctx, accountID, slug)
+	if err != nil {
+		return OpenAnswersResponse{}, err
+	}
 	values := url.Values{}
 	if query.Status != "" {
 		values.Set("status", query.Status)
@@ -76,14 +121,79 @@ func (client *Client) ListOpenAnswers(ctx context.Context, slug string, query Op
 	if query.Page > 0 {
 		values.Set("page", strconv.Itoa(query.Page))
 	}
-	path := "/admin/events/" + url.PathEscape(slug) + "/open_answers.json"
+	path := v1AccountPath(accountID, "/events/"+url.PathEscape(ev.ID)+"/open-answers")
 	if encoded := values.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
 
-	var response OpenAnswersResponse
-	err := client.get(ctx, path, &response)
-	return response, err
+	var raw v1EventOpenAnswers
+	if err := client.get(ctx, path, &raw); err != nil {
+		return OpenAnswersResponse{}, err
+	}
+
+	customerIDByEmail := map[string]int64{}
+	var custs []v1Customer
+	if err := client.get(ctx, v1AccountPath(accountID, "/customers?limit=500"), &custs); err == nil {
+		for _, c := range custs {
+			if c.NumericID > 0 {
+				customerIDByEmail[strings.ToLower(c.Email)] = c.NumericID
+			}
+		}
+	}
+
+	groups := make([]OpenAnswersGroup, 0, len(raw.Groups))
+	for _, g := range raw.Groups {
+		var custID *int64
+		if id, ok := customerIDByEmail[strings.ToLower(g.BuyerEmail)]; ok {
+			custID = int64Ptr(id)
+		}
+		missing := make([]MissingAnswer, 0, len(g.MissingFields))
+		for _, f := range g.MissingFields {
+			missing = append(missing, MissingAnswer{
+				Label:        f.FieldLabel,
+				Per:          f.Scope,
+				OrderItemID:  strPtr(f.AdmissionID),
+				AttendeeName: strPtr(f.AttendeeName),
+				Deadline:     f.Deadline,
+				Locked:       f.Locked,
+			})
+		}
+		ordPub := g.OrderPublicID
+		if ordPub == "" {
+			ordPub = g.OrderID
+		}
+		groups = append(groups, OpenAnswersGroup{
+			OrderID:     ordPub,
+			OrderNumber: g.DisplayNumber,
+			Customer: OpenAnswersCustomer{
+				ID:    custID,
+				Name:  g.BuyerName,
+				Email: g.BuyerEmail,
+			},
+			Contacted:      g.Contacted,
+			Locked:         g.Locked,
+			FullyLocked:    g.FullyLocked,
+			LastContactAt:  strPtr(g.LastContactAt),
+			MissingAnswers: missing,
+		})
+	}
+
+	return OpenAnswersResponse{
+		Event: OpenAnswersEvent{ID: ev.Slug, Title: ev.Title},
+		Stats: OpenAnswersStats{
+			Buyers:      int(raw.BuyerCount),
+			Answers:     int(raw.AnswerCount),
+			Uncontacted: int(raw.Counts.Uncontacted),
+			Locked:      int(raw.Counts.Locked),
+		},
+		Pagination: NumberedPagination{
+			Page:       int(raw.Page),
+			Pages:      int(raw.PageCount),
+			PerPage:    25,
+			TotalCount: int(raw.FilteredCount),
+		},
+		Groups: groups,
+	}, nil
 }
 
 type CustomerContactCreator struct {
@@ -121,29 +231,160 @@ type CustomerContactsQuery struct {
 	Page  string
 }
 
+type v1CustomerContact struct {
+	ID                    string `json:"id"`
+	NumericID             int64  `json:"numeric_id"`
+	AccountID             string `json:"account_id"`
+	CustomerID            string `json:"customer_id"`
+	EventID               string `json:"event_id"`
+	OrderID               string `json:"order_id"`
+	CreatorUserID         string `json:"creator_user_id"`
+	Kind                  string `json:"kind"`
+	Note                  string `json:"note"`
+	OccurredAt            string `json:"occurred_at"`
+	AutomaticallyRecorded bool   `json:"automatically_recorded"`
+	Editable              bool   `json:"editable"`
+	Edited                bool   `json:"edited"`
+	CreatedAt             string `json:"created_at"`
+	UpdatedAt             string `json:"updated_at"`
+}
+
+type v1CustomerContactsPage struct {
+	Contacts   []v1CustomerContact `json:"contacts"`
+	TotalCount int64               `json:"total_count"`
+}
+
+func (client *Client) mapV1CustomerContact(c v1CustomerContact, customerNumericID int64, eventSlugs map[string]string, creators map[string]CustomerContactCreator) CustomerContact {
+	var eventSlug *string
+	if slug, ok := eventSlugs[c.EventID]; ok && slug != "" {
+		eventSlug = strPtr(slug)
+	}
+	var creator *CustomerContactCreator
+	if cr, ok := creators[c.CreatorUserID]; ok {
+		copyCr := cr
+		creator = &copyCr
+	}
+	return CustomerContact{
+		ID:         c.NumericID,
+		CustomerID: customerNumericID,
+		EventSlug:  eventSlug,
+		OrderID:    strPtr(c.OrderID),
+		Kind:       c.Kind,
+		Note:       c.Note,
+		OccurredAt: c.OccurredAt,
+		Creator:    creator,
+		CreatedAt:  c.CreatedAt,
+		UpdatedAt:  c.UpdatedAt,
+		Editable:   c.Editable,
+	}
+}
+
+func (client *Client) contactLookupMaps(ctx context.Context, accountID string) (map[string]string, map[string]CustomerContactCreator) {
+	eventSlugs := map[string]string{}
+	if events, err := client.listV1Events(ctx, accountID, true); err == nil {
+		for _, ev := range events {
+			eventSlugs[ev.ID] = ev.Slug
+		}
+	}
+	creators := map[string]CustomerContactCreator{}
+	if members, err := client.listV1Members(ctx, accountID, false); err == nil {
+		for _, m := range members {
+			creators[m.UserID] = CustomerContactCreator{ID: m.UserNumericID, Name: m.UserName}
+		}
+	}
+	return eventSlugs, creators
+}
+
 func (client *Client) ListCustomerContacts(ctx context.Context, customerID int64, query CustomerContactsQuery) (CustomerContactsResponse, error) {
-	values := url.Values{}
-	if query.Limit > 0 {
-		values.Set("limit", strconv.Itoa(query.Limit))
+	accountID, err := client.AccountID(ctx)
+	if err != nil {
+		return CustomerContactsResponse{}, err
 	}
-	if query.Page != "" {
-		values.Set("page", query.Page)
+	cust, err := client.resolveCustomerByNumericID(ctx, accountID, customerID)
+	if err != nil {
+		return CustomerContactsResponse{}, err
 	}
-	path := "/admin/customers/" + strconv.FormatInt(customerID, 10) + "/contacts.json"
-	if encoded := values.Encode(); encoded != "" {
-		path += "?" + encoded
+	page, err := decodePageCursor(query.Page)
+	if err != nil {
+		return CustomerContactsResponse{}, err
+	}
+	limit := query.Limit
+	if limit <= 0 {
+		limit = 25
+	}
+	offset := (page - 1) * limit
+	values := url.Values{
+		"limit":  {strconv.Itoa(limit)},
+		"offset": {strconv.Itoa(offset)},
 	}
 
-	var response CustomerContactsResponse
-	err := client.get(ctx, path, &response)
-	return response, err
+	var raw v1CustomerContactsPage
+	if err := client.get(ctx, v1AccountPath(accountID, "/customers/"+url.PathEscape(cust.ID)+"/contacts/search?"+values.Encode()), &raw); err != nil {
+		return CustomerContactsResponse{}, err
+	}
+
+	eventSlugs, creators := client.contactLookupMaps(ctx, accountID)
+	contacts := make([]CustomerContact, 0, len(raw.Contacts))
+	for _, c := range raw.Contacts {
+		contacts = append(contacts, client.mapV1CustomerContact(c, customerID, eventSlugs, creators))
+	}
+	var nextPage *string
+	if int64(offset+len(contacts)) < raw.TotalCount {
+		nextPage = strPtr(encodePageCursor(page + 1))
+	}
+	return CustomerContactsResponse{
+		Contacts: contacts,
+		Pagination: CustomerContactsPagination{
+			TotalCount: int(raw.TotalCount),
+			Limit:      limit,
+			NextPage:   nextPage,
+		},
+	}, nil
+}
+
+func (client *Client) resolveCustomerContactByNumericID(ctx context.Context, accountID, customerUUID string, contactID int64, eventID string) (v1CustomerContact, error) {
+	for offset := 0; offset < 10000; offset += 100 {
+		values := url.Values{
+			"limit":  {"100"},
+			"offset": {strconv.Itoa(offset)},
+		}
+		if eventID != "" {
+			values.Set("event_id", eventID)
+		}
+		var page v1CustomerContactsPage
+		if err := client.get(ctx, v1AccountPath(accountID, "/customers/"+url.PathEscape(customerUUID)+"/contacts/search?"+values.Encode()), &page); err != nil {
+			return v1CustomerContact{}, err
+		}
+		for _, c := range page.Contacts {
+			if c.NumericID == contactID {
+				return c, nil
+			}
+		}
+		if int64(offset+len(page.Contacts)) >= page.TotalCount || len(page.Contacts) == 0 {
+			break
+		}
+	}
+	return v1CustomerContact{}, &APIError{
+		StatusCode: http.StatusNotFound,
+		Message:    fmt.Sprintf("customer interaction %d not found", contactID),
+	}
 }
 
 func (client *Client) GetCustomerContact(ctx context.Context, customerID, contactID int64) (CustomerContact, error) {
-	var contact CustomerContact
-	path := "/admin/customers/" + strconv.FormatInt(customerID, 10) + "/contacts/" + strconv.FormatInt(contactID, 10) + ".json"
-	err := client.get(ctx, path, &contact)
-	return contact, err
+	accountID, err := client.AccountID(ctx)
+	if err != nil {
+		return CustomerContact{}, err
+	}
+	cust, err := client.resolveCustomerByNumericID(ctx, accountID, customerID)
+	if err != nil {
+		return CustomerContact{}, err
+	}
+	raw, err := client.resolveCustomerContactByNumericID(ctx, accountID, cust.ID, contactID, "")
+	if err != nil {
+		return CustomerContact{}, err
+	}
+	eventSlugs, creators := client.contactLookupMaps(ctx, accountID)
+	return client.mapV1CustomerContact(raw, customerID, eventSlugs, creators), nil
 }
 
 type CreateCustomerContactInput struct {
@@ -154,52 +395,46 @@ type CreateCustomerContactInput struct {
 	OccurredAt    string
 }
 
-type customerContactAttributes struct {
-	Kind       string `json:"kind"`
-	Note       string `json:"note"`
-	OccurredAt string `json:"occurred_at,omitempty"`
-}
-
-type createCustomerContactRequest struct {
-	EventSlug       string                    `json:"event_slug,omitempty"`
-	OrderPublicID   string                    `json:"order_public_id,omitempty"`
-	CustomerContact customerContactAttributes `json:"customer_contact"`
-}
-
 func (client *Client) CreateCustomerContact(ctx context.Context, customerID int64, input CreateCustomerContactInput) (CustomerContact, string, error) {
-	body := createCustomerContactRequest{
-		EventSlug:     input.EventSlug,
-		OrderPublicID: input.OrderPublicID,
-		CustomerContact: customerContactAttributes{
-			Kind:       input.Kind,
-			Note:       input.Note,
-			OccurredAt: input.OccurredAt,
-		},
+	accountID, err := client.AccountID(ctx)
+	if err != nil {
+		return CustomerContact{}, "", err
 	}
-	var contact CustomerContact
-	path := "/admin/customers/" + strconv.FormatInt(customerID, 10) + "/contacts.json"
-	response, err := client.post(ctx, path, body, &contact)
-	return contact, response.Location, err
+	cust, err := client.resolveCustomerByNumericID(ctx, accountID, customerID)
+	if err != nil {
+		return CustomerContact{}, "", err
+	}
+	payload := map[string]any{
+		"kind": input.Kind,
+		"note": input.Note,
+	}
+	if input.EventSlug != "" {
+		ev, evErr := client.resolveEvent(ctx, accountID, input.EventSlug)
+		if evErr != nil {
+			return CustomerContact{}, "", evErr
+		}
+		payload["event_id"] = ev.ID
+	}
+	if input.OrderPublicID != "" {
+		payload["order_id"] = input.OrderPublicID
+	}
+	if input.OccurredAt != "" {
+		payload["occurred_at"] = input.OccurredAt
+	}
+
+	var created v1CustomerContact
+	_, err = client.post(ctx, v1AccountPath(accountID, "/customers/"+url.PathEscape(cust.ID)+"/contacts"), payload, &created)
+	if err != nil {
+		return CustomerContact{}, "", err
+	}
+	eventSlugs, creators := client.contactLookupMaps(ctx, accountID)
+	location := v1AccountPath(accountID, "/customers/"+url.PathEscape(cust.ID)+"/contacts/"+url.PathEscape(created.ID))
+	return client.mapV1CustomerContact(created, customerID, eventSlugs, creators), location, nil
 }
 
 type CustomerContactContext struct {
 	EventSlug     string
 	OrderPublicID string
-}
-
-func customerContactPath(customerID, contactID int64, scope CustomerContactContext) string {
-	path := "/admin/customers/" + strconv.FormatInt(customerID, 10) + "/contacts/" + strconv.FormatInt(contactID, 10) + ".json"
-	query := url.Values{}
-	if scope.EventSlug != "" {
-		query.Set("event_slug", scope.EventSlug)
-	}
-	if scope.OrderPublicID != "" {
-		query.Set("order_public_id", scope.OrderPublicID)
-	}
-	if encoded := query.Encode(); encoded != "" {
-		path += "?" + encoded
-	}
-	return path
 }
 
 // UpdateCustomerContactInput preserves omitted fields in a partial update.
@@ -210,13 +445,55 @@ type UpdateCustomerContactInput struct {
 }
 
 func (client *Client) UpdateCustomerContact(ctx context.Context, customerID, contactID int64, input UpdateCustomerContactInput, scope CustomerContactContext) (CustomerContact, error) {
-	var contact CustomerContact
-	path := customerContactPath(customerID, contactID, scope)
-	err := client.patch(ctx, path, map[string]any{"customer_contact": input}, &contact)
-	return contact, err
+	accountID, err := client.AccountID(ctx)
+	if err != nil {
+		return CustomerContact{}, err
+	}
+	cust, err := client.resolveCustomerByNumericID(ctx, accountID, customerID)
+	if err != nil {
+		return CustomerContact{}, err
+	}
+	eventID := ""
+	if scope.EventSlug != "" {
+		ev, evErr := client.resolveEvent(ctx, accountID, scope.EventSlug)
+		if evErr != nil {
+			return CustomerContact{}, evErr
+		}
+		eventID = ev.ID
+	}
+	existing, err := client.resolveCustomerContactByNumericID(ctx, accountID, cust.ID, contactID, eventID)
+	if err != nil {
+		return CustomerContact{}, err
+	}
+
+	var updated v1CustomerContact
+	if err := client.patch(ctx, v1AccountPath(accountID, "/customers/"+url.PathEscape(cust.ID)+"/contacts/"+url.PathEscape(existing.ID)), input, &updated); err != nil {
+		return CustomerContact{}, err
+	}
+	eventSlugs, creators := client.contactLookupMaps(ctx, accountID)
+	return client.mapV1CustomerContact(updated, customerID, eventSlugs, creators), nil
 }
 
 func (client *Client) DeleteCustomerContact(ctx context.Context, customerID, contactID int64, scope CustomerContactContext) error {
-	path := customerContactPath(customerID, contactID, scope)
-	return client.delete(ctx, path, nil)
+	accountID, err := client.AccountID(ctx)
+	if err != nil {
+		return err
+	}
+	cust, err := client.resolveCustomerByNumericID(ctx, accountID, customerID)
+	if err != nil {
+		return err
+	}
+	eventID := ""
+	if scope.EventSlug != "" {
+		ev, evErr := client.resolveEvent(ctx, accountID, scope.EventSlug)
+		if evErr != nil {
+			return evErr
+		}
+		eventID = ev.ID
+	}
+	existing, err := client.resolveCustomerContactByNumericID(ctx, accountID, cust.ID, contactID, eventID)
+	if err != nil {
+		return err
+	}
+	return client.delete(ctx, v1AccountPath(accountID, "/customers/"+url.PathEscape(cust.ID)+"/contacts/"+url.PathEscape(existing.ID)), nil)
 }
