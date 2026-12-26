@@ -196,7 +196,7 @@ func (client *Client) GetGuestListForm(ctx context.Context, slug string, formIDs
 }
 
 func (client *Client) ConfigureGuestListForm(_ context.Context, _ string, _ map[string]any, _ ...string) (GuestListForm, error) {
-	return GuestListForm{}, notMigratedError("events guest-list configure", "Paket 12b / Guest list — update guest-list form endpoint not yet in /api/v1")
+	return GuestListForm{}, notMigratedError("events guest-list configure")
 }
 
 func (client *Client) ListGuestRequests(ctx context.Context, slug, status string, page int, formIDs ...string) (GuestRequestsResponse, error) {

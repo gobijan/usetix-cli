@@ -103,7 +103,7 @@ func (client *Client) CreateBooking(ctx context.Context, slug string, body map[s
 
 	if paymentMethod == "complimentary" {
 		if len(poolIDs) > 0 {
-			return OrderDetail{}, "", notMigratedError("complimentary standing-area booking", "Paket 10 — guest-list standing areas")
+			return OrderDetail{}, "", notMigratedError("complimentary standing-area booking")
 		}
 		var ticketTypeID string
 		var partySize int32

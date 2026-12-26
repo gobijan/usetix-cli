@@ -29,7 +29,7 @@ func TestPromoCodesAndPromotersReportViaV1(t *testing.T) {
 			_, _ = io.WriteString(w, `[{"id":"mb_42","numeric_id":42,"user_numeric_id":99,"account_id":"acc_1","user_id":"usr_99","role":"promoter","active":true,"user_email":"lisa@example.org","user_name":"Lisa","created_at":"2026-09-01T10:00:00Z","administrable":true}]`)
 		case "/api/v1/accounts/acc_1/promoters/report":
 			lastReportQuery = r.URL.RawQuery
-			_, _ = io.WriteString(w, `{"currency":"EUR","period":"month","selected_event_id":"evt_7","events":[],"tickets_sold":12,"net_revenue_cents":36000,"active_promoters":1,"selling_promoters":1,"all_tickets":24,"share_percent":50,"promoters":[{"membership_id":"mb_42","user_id":"usr_99","name":"Lisa","email":"lisa@example.org","role":"promoter","active":true,"rank":1,"tickets_sold":12,"net_revenue_cents":36000,"codes":[{"code_id":"pc_17","code":"LISA","program_id":"","program_name":"","active":true,"removed":false,"program_paused":false,"program_archived":false,"available":true,"redemptions_count":6,"discount_kind":"percentage_bps","discount_value":1000,"share_path":"/s/klangwerk/events/friday?promo=LISA","tickets_sold":12,"net_revenue_cents":36000}]}]}`)
+			_, _ = io.WriteString(w, `{"currency":"EUR","period":"month","selected_event_id":"evt_7","events":[],"tickets_sold":12,"net_revenue_cents":36000,"active_promoters":1,"selling_promoters":1,"all_tickets":24,"share_percent":50,"promoters":[{"membership_id":"mb_42","membership_numeric_id":42,"user_id":"usr_99","name":"Lisa","email":"lisa@example.org","role":"promoter","active":true,"rank":1,"tickets_sold":12,"net_revenue_cents":36000,"codes":[{"code_id":"pc_17","code_numeric_id":17,"code":"LISA","event_numeric_id":7,"program_id":"","program_name":"","active":true,"removed":false,"program_paused":false,"program_archived":false,"available":true,"redemptions_count":6,"discount_kind":"percentage_bps","discount_value":1000,"share_path":"/s/klangwerk/events/friday?promo=LISA","tickets_sold":12,"net_revenue_cents":36000}]}]}`)
 		case "/api/v1/accounts/acc_1/promo-codes":
 			if r.Method == http.MethodPost {
 				w.WriteHeader(http.StatusCreated)
@@ -50,7 +50,9 @@ func TestPromoCodesAndPromotersReportViaV1(t *testing.T) {
 		contains string
 	}{
 		{[]string{"--json", "promo-codes", "list"}, `"promoter_membership_id": 42`},
+		{[]string{"--json", "promo-codes", "list"}, `/s/klangwerk/events/friday?promo=LISA`},
 		{[]string{"--json", "promo-codes", "show", "17"}, `"code": "LISA"`},
+		{[]string{"--json", "promo-codes", "show", "17"}, `/s/klangwerk/events/friday?promo=LISA`},
 		{[]string{"--count", "promo-codes", "list"}, "1\n"},
 		{[]string{"--ids-only", "promo-codes", "list"}, "17\n"},
 	} {
@@ -121,5 +123,51 @@ func TestInvalidPromoterCommandsDoNotCallAPI(t *testing.T) {
 		if code != 1 {
 			t.Errorf("%v exit=%d", args, code)
 		}
+	}
+}
+
+func TestPromotersListCoOrganizerNoMembers403AndReloadErrorPropagation(t *testing.T) {
+	// Co-organizer receives 403 on /members, yet promoters list succeeds with real numeric IDs from /promoters/report.
+	_, envCoOrg := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		switch r.URL.Path {
+		case "/api/v1/accounts/acc_1/members":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":"forbidden"}`)
+		case "/api/v1/accounts/acc_1/promoters/report":
+			_, _ = io.WriteString(w, `{"currency":"EUR","period":"all","selected_event_id":"","events":[],"tickets_sold":3,"net_revenue_cents":9000,"active_promoters":1,"selling_promoters":1,"all_tickets":10,"share_percent":30,"promoters":[{"membership_id":"mb_77","membership_numeric_id":77,"user_id":"usr_77","name":"Mira","email":"mira@example.org","role":"promoter","active":true,"rank":1,"tickets_sold":3,"net_revenue_cents":9000,"codes":[{"code_id":"pc_33","code_numeric_id":33,"code":"MIRA","event_numeric_id":9,"program_id":"","program_name":"","active":true,"removed":false,"program_paused":false,"program_archived":false,"available":true,"redemptions_count":3,"discount_kind":"percentage_bps","discount_value":1000,"share_path":"/s/klangwerk/events/tango?promo=MIRA","tickets_sold":3,"net_revenue_cents":9000}]}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	stdout, stderr, code := runCLI(t, []string{"--json", "promoters", "list"}, "", envCoOrg, nil)
+	if code != 0 || stderr != "" || !strings.Contains(stdout, `"membership_id": 77`) || !strings.Contains(stdout, `"id": 33`) || !strings.Contains(stdout, `"event_id": 9`) {
+		t.Fatalf("co-org promoters list: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	stdout, _, code = runCLI(t, []string{"--ids-only", "promoters", "list"}, "", envCoOrg, nil)
+	if code != 0 || stdout != "77\n" {
+		t.Fatalf("co-org promoters --ids-only: code=%d stdout=%q", code, stdout)
+	}
+
+	// If server omits numeric IDs and fallback /members returns 500, CLI propagates the error instead of returning 0.
+	_, envErr := v1TestServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		switch r.URL.Path {
+		case "/api/v1/accounts/acc_1/promoters/report":
+			_, _ = io.WriteString(w, `{"currency":"EUR","period":"all","selected_event_id":"","events":[],"tickets_sold":1,"net_revenue_cents":1000,"active_promoters":1,"selling_promoters":1,"all_tickets":1,"share_percent":100,"promoters":[{"membership_id":"mb_77","user_id":"usr_77","name":"Mira","email":"mira@example.org","role":"promoter","active":true,"rank":1,"tickets_sold":1,"net_revenue_cents":1000,"codes":[]}]}`)
+		case "/api/v1/accounts/acc_1/members":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":"boom"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	stdout, _, code = runCLI(t, []string{"--json", "promoters", "list"}, "", envErr, nil)
+	if code == 0 || strings.Contains(stdout, `"membership_id": 0`) {
+		t.Fatalf("expected fallback reload error propagated, got code=%d stdout=%s", code, stdout)
+	}
+
+	// Unmigrated commands report cleanly without internal package/area labels (C14).
+	stdout, _, code = runCLI(t, []string{"--json", "orders", "archive", "ord_1", "--yes"}, "", envCoOrg, nil)
+	if code == 0 || !strings.Contains(stdout, "not yet available on /api/v1") || strings.Contains(stdout, "Paket") || strings.Contains(stdout, "Bereiche") {
+		t.Fatalf("expected clean unmigrated error without internal labels, got code=%d stdout=%s", code, stdout)
 	}
 }

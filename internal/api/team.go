@@ -317,7 +317,7 @@ func (client *Client) ReactivateTeamMember(ctx context.Context, id int64) (Membe
 }
 
 func (client *Client) ResendTeamInvitation(_ context.Context, _ int64) (Invitation, error) {
-	return Invitation{}, notMigratedError("team invitations resend", "Paket 12b / Team — invitation resend endpoint not yet in /api/v1")
+	return Invitation{}, notMigratedError("team invitations resend")
 }
 
 func (client *Client) RevokeTeamInvitation(ctx context.Context, id int64) error {

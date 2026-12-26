@@ -455,10 +455,10 @@ func newIdempotencyKey() string {
 	return "cli_" + hex.EncodeToString(buf[:])
 }
 
-func notMigratedError(feature, paket string) error {
+func notMigratedError(feature string) error {
 	return &APIError{
 		StatusCode: http.StatusNotImplemented,
-		Message:    fmt.Sprintf("%s is not yet available on /api/v1 (%s)", feature, paket),
+		Message:    fmt.Sprintf("%s is not yet available on /api/v1", feature),
 	}
 }
 

@@ -576,7 +576,7 @@ func resolveNumericIDSlice(raw any, lookup map[int64]string) []string {
 }
 
 func (client *Client) UpdateEventHold(_ context.Context, _ string, _ int64, _ map[string]any) (EventHold, error) {
-	return EventHold{}, notMigratedError("events holds update", "Paket 10 — seatmap hold editing")
+	return EventHold{}, notMigratedError("events holds update")
 }
 
 func (client *Client) ReleaseEventHold(ctx context.Context, slug string, id int64) (EventHold, error) {
@@ -611,19 +611,19 @@ func (client *Client) ReleaseEventHold(ctx context.Context, slug string, id int6
 }
 
 func (client *Client) AddEventHoldPlaces(_ context.Context, _ string, _ int64, _ map[string]any) (EventHold, error) {
-	return EventHold{}, notMigratedError("events holds add-places", "Paket 10 — seatmap hold editing")
+	return EventHold{}, notMigratedError("events holds add-places")
 }
 
 func (client *Client) RemoveEventHoldPlaces(_ context.Context, _ string, _ int64, _ map[string]any) (EventHold, error) {
-	return EventHold{}, notMigratedError("events holds remove-places", "Paket 10 — seatmap hold editing")
+	return EventHold{}, notMigratedError("events holds remove-places")
 }
 
 func (client *Client) SendEventHoldLink(_ context.Context, _ string, _ int64) (EventHold, error) {
-	return EventHold{}, notMigratedError("events holds send-link", "Paket 10 — seatmap hold link email")
+	return EventHold{}, notMigratedError("events holds send-link")
 }
 
 func (client *Client) ReleasePlaces(_ context.Context, _ string, _ map[string]any) error {
-	return notMigratedError("events holds release-places", "Paket 10 — bulk place release")
+	return notMigratedError("events holds release-places")
 }
 
 func (client *Client) SellPlaces(ctx context.Context, slug string, seatmapSeatIDs []int64, seatCategoryID int64) error {

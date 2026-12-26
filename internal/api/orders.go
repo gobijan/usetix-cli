@@ -590,11 +590,11 @@ func (client *Client) CancelOrder(ctx context.Context, identifier string) (Order
 }
 
 func (client *Client) ArchiveOrder(_ context.Context, _ string) (Order, error) {
-	return Order{}, notMigratedError("orders archive", "Bereiche A & F — order archival")
+	return Order{}, notMigratedError("orders archive")
 }
 
 func (client *Client) UnarchiveOrder(_ context.Context, _ string) (Order, error) {
-	return Order{}, notMigratedError("orders unarchive", "Bereiche A & F — order archival")
+	return Order{}, notMigratedError("orders unarchive")
 }
 
 func (client *Client) ResendOrderConfirmation(ctx context.Context, identifier string) (Order, error) {

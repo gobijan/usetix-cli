@@ -78,7 +78,9 @@ type v1PromoCode struct {
 
 type v1PromoterReportCode struct {
 	CodeID           string `json:"code_id"`
+	CodeNumericID    int64  `json:"code_numeric_id"`
 	Code             string `json:"code"`
+	EventNumericID   *int64 `json:"event_numeric_id"`
 	ProgramID        string `json:"program_id"`
 	ProgramName      string `json:"program_name"`
 	Active           bool   `json:"active"`
@@ -96,16 +98,17 @@ type v1PromoterReportCode struct {
 }
 
 type v1PromoterReportMember struct {
-	MembershipID    string                 `json:"membership_id"`
-	UserID          string                 `json:"user_id"`
-	Name            string                 `json:"name"`
-	Email           string                 `json:"email"`
-	Role            string                 `json:"role"`
-	Active          bool                   `json:"active"`
-	Rank            int32                  `json:"rank"`
-	TicketsSold     int64                  `json:"tickets_sold"`
-	NetRevenueCents int64                  `json:"net_revenue_cents"`
-	Codes           []v1PromoterReportCode `json:"codes"`
+	MembershipID        string                 `json:"membership_id"`
+	MembershipNumericID int64                  `json:"membership_numeric_id"`
+	UserID              string                 `json:"user_id"`
+	Name                string                 `json:"name"`
+	Email               string                 `json:"email"`
+	Role                string                 `json:"role"`
+	Active              bool                   `json:"active"`
+	Rank                int32                  `json:"rank"`
+	TicketsSold         int64                  `json:"tickets_sold"`
+	NetRevenueCents     int64                  `json:"net_revenue_cents"`
+	Codes               []v1PromoterReportCode `json:"codes"`
 }
 
 type v1PromoterReport struct {
@@ -154,7 +157,13 @@ func mapV1PromoCode(p v1PromoCode, eventsByID map[string]v1Event, memberNumByID 
 	}
 	shareURL := ""
 	if shopBase != "" && p.Code != "" {
-		shareURL = shopBase + "/promo/" + url.PathEscape(p.Code)
+		dest := shopBase
+		if p.EventID != "" {
+			if ev, ok := eventsByID[p.EventID]; ok && ev.Slug != "" {
+				dest = shopBase + "/events/" + url.PathEscape(ev.Slug)
+			}
+		}
+		shareURL = dest + "?promo=" + url.QueryEscape(p.Code)
 	}
 	return PromoCode{
 		ID:                   p.NumericID,
@@ -175,18 +184,20 @@ func mapV1PromoCode(p v1PromoCode, eventsByID map[string]v1Event, memberNumByID 
 	}
 }
 
-func (client *Client) memberNumericIDMap(ctx context.Context, accountID string) map[string]int64 {
+func (client *Client) memberNumericIDMap(ctx context.Context, accountID string) (map[string]int64, error) {
 	out := map[string]int64{}
 	for _, removed := range []bool{false, true} {
-		if rows, err := client.listV1Members(ctx, accountID, removed); err == nil {
-			for _, m := range rows {
-				if m.NumericID > 0 {
-					out[m.ID] = m.NumericID
-				}
+		rows, err := client.listV1Members(ctx, accountID, removed)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range rows {
+			if m.NumericID > 0 {
+				out[m.ID] = m.NumericID
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (client *Client) resolveMemberByNumericID(ctx context.Context, accountID string, numericID int64) (v1Member, error) {
@@ -256,12 +267,44 @@ func (client *Client) ListPromoters(ctx context.Context, eventID int64, period s
 	if currency == "" {
 		currency = client.accountCurrency(ctx)
 	}
-	memberNumByID := client.memberNumericIDMap(ctx, info.ID)
-	eventNumByID := client.eventNumericIDMap(ctx, info.ID)
+	needMemberLookup := false
+	needCodeLookup := false
+	for _, m := range rep.Promoters {
+		if m.MembershipNumericID <= 0 {
+			needMemberLookup = true
+		}
+		for _, c := range m.Codes {
+			if c.CodeNumericID <= 0 {
+				needCodeLookup = true
+			}
+		}
+	}
+
+	var memberNumByID map[string]int64
+	if needMemberLookup {
+		memberNumByID, err = client.memberNumericIDMap(ctx, info.ID)
+		if err != nil {
+			return PromotersResponse{}, err
+		}
+	}
 	promoByID := map[string]v1PromoCode{}
-	if codes, cErr := client.listV1PromoCodes(ctx, info.ID); cErr == nil {
+	eventNumByID := map[string]int64{}
+	if needCodeLookup {
+		codes, cErr := client.listV1PromoCodes(ctx, info.ID)
+		if cErr != nil {
+			return PromotersResponse{}, cErr
+		}
 		for _, c := range codes {
 			promoByID[c.ID] = c
+		}
+		events, eErr := client.listV1Events(ctx, info.ID, true)
+		if eErr != nil {
+			return PromotersResponse{}, eErr
+		}
+		for _, ev := range events {
+			if ev.NumericID > 0 {
+				eventNumByID[ev.ID] = ev.NumericID
+			}
 		}
 	}
 
@@ -273,13 +316,15 @@ func (client *Client) ListPromoters(ctx context.Context, eventID int64, period s
 		}
 		codes := make([]PromoterCode, 0, len(m.Codes))
 		for _, c := range m.Codes {
-			var codeID int64
-			var codeEventID *int64
-			if pc, ok := promoByID[c.CodeID]; ok {
-				codeID = pc.NumericID
-				if pc.EventID != "" {
-					if numEv := eventNumByID[pc.EventID]; numEv > 0 {
-						codeEventID = int64Ptr(numEv)
+			codeID := c.CodeNumericID
+			codeEventID := c.EventNumericID
+			if codeID <= 0 {
+				if pc, ok := promoByID[c.CodeID]; ok {
+					codeID = pc.NumericID
+					if codeEventID == nil && pc.EventID != "" {
+						if numEv := eventNumByID[pc.EventID]; numEv > 0 {
+							codeEventID = int64Ptr(numEv)
+						}
 					}
 				}
 			}
@@ -292,8 +337,12 @@ func (client *Client) ListPromoters(ctx context.Context, eventID int64, period s
 				Revenue:     formatCents(c.NetRevenueCents, currency),
 			})
 		}
+		membershipID := m.MembershipNumericID
+		if membershipID <= 0 {
+			membershipID = memberNumByID[m.MembershipID]
+		}
 		out = append(out, Promoter{
-			MembershipID: memberNumByID[m.MembershipID],
+			MembershipID: membershipID,
 			Name:         m.Name,
 			Email:        m.Email,
 			State:        state,
@@ -323,12 +372,27 @@ func (client *Client) ListPromoCodes(ctx context.Context) (PromoCodesResponse, e
 		return PromoCodesResponse{}, err
 	}
 	eventsByID := map[string]v1Event{}
-	if events, eErr := client.listV1Events(ctx, info.ID, true); eErr == nil {
-		for _, ev := range events {
-			eventsByID[ev.ID] = ev
+	events, eErr := client.listV1Events(ctx, info.ID, true)
+	if eErr != nil {
+		return PromoCodesResponse{}, eErr
+	}
+	for _, ev := range events {
+		eventsByID[ev.ID] = ev
+	}
+	hasPromoter := false
+	for _, p := range rows {
+		if p.PromoterMembershipID != "" {
+			hasPromoter = true
+			break
 		}
 	}
-	memberNumByID := client.memberNumericIDMap(ctx, info.ID)
+	var memberNumByID map[string]int64
+	if hasPromoter {
+		memberNumByID, err = client.memberNumericIDMap(ctx, info.ID)
+		if err != nil {
+			return PromoCodesResponse{}, err
+		}
+	}
 	shopBase := client.shopBaseURL(info.Slug)
 	out := make([]PromoCode, 0, len(rows))
 	for _, p := range rows {
@@ -349,14 +413,21 @@ func (client *Client) GetPromoCode(ctx context.Context, id int64) (PromoCode, er
 	for _, p := range rows {
 		if p.NumericID == id {
 			eventsByID := map[string]v1Event{}
-			if events, eErr := client.listV1Events(ctx, info.ID, true); eErr == nil {
+			if p.EventID != "" {
+				events, eErr := client.listV1Events(ctx, info.ID, true)
+				if eErr != nil {
+					return PromoCode{}, eErr
+				}
 				for _, ev := range events {
 					eventsByID[ev.ID] = ev
 				}
 			}
 			var memberNumByID map[string]int64
 			if p.PromoterMembershipID != "" {
-				memberNumByID = client.memberNumericIDMap(ctx, info.ID)
+				memberNumByID, err = client.memberNumericIDMap(ctx, info.ID)
+				if err != nil {
+					return PromoCode{}, err
+				}
 			}
 			return mapV1PromoCode(p, eventsByID, memberNumByID, client.shopBaseURL(info.Slug)), nil
 		}
@@ -488,15 +559,20 @@ func (client *Client) CreatePromoCode(ctx context.Context, attributes map[string
 	}
 	eventsByID := map[string]v1Event{}
 	if created.EventID != "" {
-		if events, eErr := client.listV1Events(ctx, info.ID, true); eErr == nil {
-			for _, ev := range events {
-				eventsByID[ev.ID] = ev
-			}
+		events, eErr := client.listV1Events(ctx, info.ID, true)
+		if eErr != nil {
+			return PromoCode{}, "", eErr
+		}
+		for _, ev := range events {
+			eventsByID[ev.ID] = ev
 		}
 	}
 	var memberNumByID map[string]int64
 	if created.PromoterMembershipID != "" {
-		memberNumByID = client.memberNumericIDMap(ctx, info.ID)
+		memberNumByID, err = client.memberNumericIDMap(ctx, info.ID)
+		if err != nil {
+			return PromoCode{}, "", err
+		}
 	}
 	location := v1AccountPath(info.ID, "/promo-codes/"+url.PathEscape(created.ID))
 	return mapV1PromoCode(created, eventsByID, memberNumByID, client.shopBaseURL(info.Slug)), location, nil
@@ -534,15 +610,20 @@ func (client *Client) UpdatePromoCode(ctx context.Context, id int64, attributes 
 	}
 	eventsByID := map[string]v1Event{}
 	if updated.EventID != "" {
-		if events, eErr := client.listV1Events(ctx, info.ID, true); eErr == nil {
-			for _, ev := range events {
-				eventsByID[ev.ID] = ev
-			}
+		events, eErr := client.listV1Events(ctx, info.ID, true)
+		if eErr != nil {
+			return PromoCode{}, eErr
+		}
+		for _, ev := range events {
+			eventsByID[ev.ID] = ev
 		}
 	}
 	var memberNumByID map[string]int64
 	if updated.PromoterMembershipID != "" {
-		memberNumByID = client.memberNumericIDMap(ctx, info.ID)
+		memberNumByID, err = client.memberNumericIDMap(ctx, info.ID)
+		if err != nil {
+			return PromoCode{}, err
+		}
 	}
 	return mapV1PromoCode(updated, eventsByID, memberNumByID, client.shopBaseURL(info.Slug)), nil
 }

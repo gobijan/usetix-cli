@@ -932,7 +932,7 @@ func (client *Client) ArchiveVoucherProduct(ctx context.Context, id string) erro
 }
 
 func (client *Client) RemoveVoucherProductImage(_ context.Context, _ string) error {
-	return notMigratedError("vouchers products remove-image", "Paket 1/3 — voucher template artwork")
+	return notMigratedError("vouchers products remove-image")
 }
 
 func mapV1VoucherImport(v v1VoucherImport) VoucherImport {
